@@ -11,7 +11,7 @@ old="$(git -C "$ROOT/upstream" rev-parse --short HEAD)"
 git -C "$ROOT/upstream" fetch --quiet origin
 git -C "$ROOT/upstream" checkout --quiet "$ref"
 new="$(git -C "$ROOT/upstream" rev-parse --short HEAD)"
-echo "upstream: $old -> $new ($(git -C "$ROOT/upstream" rev-list --count "$old..$new") commits)"
+echo "upstream: $old -> $new ($(git -C "$ROOT/upstream" rev-list --count "$old...$new") commits)"
 echo "== upstream changes to files this overlay depends on"
 { python -I -c "import json,sys; [print(e['unit']) for e in json.load(open(sys.argv[1], encoding='utf-8'))]" "$ROOT/unit-edits.json"
   grep -v '^#' "$ROOT/upstream-headers.txt"
@@ -22,7 +22,7 @@ echo "== upstream changes to files this overlay depends on"
   echo metadata
 } | sort -u | while read -r p; do
   [ -n "$p" ] || continue
-  n="$(git -C "$ROOT/upstream" log --oneline "$old..$new" -- "$p" | wc -l)"
+  n="$(git -C "$ROOT/upstream" log --oneline "$old...$new" -- "$p" | wc -l)"
   [ "$n" = 0 ] || echo "  $n commits touch $p"
 done
 echo "== upstream units added or removed"
