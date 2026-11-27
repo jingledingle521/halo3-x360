@@ -1,0 +1,32 @@
+#!/bin/bash
+# Compile one upstream unit (tu/...cpp) for Xbox 360 with the XDK's jul12 compiler.
+#   compile-unit.sh <path relative to upstream/>
+# build/override/<path> (made by tools/prepare.py from unit-edits.json) replaces the upstream file;
+# unit-flags.txt adds flags (unit|flags); skip-units.txt leaves units out.
+# Output: build/obj/<unit>.obj and build/log/<unit>.log; prints OK, FAIL or SKIP and the unit.
+export MSYS_NO_PATHCONV=1
+ROOT="$(cd "$(dirname "$0")" && pwd -W)"
+BUILD="${X360_BUILD:-$ROOT/build}"
+REPO="${HALO3_REPO:-$ROOT/upstream}"
+XDK="${XDK_DIR:-E:/xdk360/XDK}"
+TP="$XDK/techpreview/jul12compiler"
+unit="$1"
+name="$(echo "$unit" | sed 's#^tu/##; s#/#__#g; s#\.cpp$##')"
+obj="$BUILD/obj/$name.obj"
+log="$BUILD/log/$name.log"
+if grep -qxF "$unit" "$ROOT/skip-units.txt" 2>/dev/null; then rm -f "$obj"; echo "SKIP $unit"; exit 0; fi
+src="$REPO/$unit"
+[ -f "$BUILD/override/$unit" ] && src="$BUILD/override/$unit"
+flags="$(grep -m1 '^// @flags' "$src" | sed 's#^// @flags ##; s#\r$##')"
+extra="$(grep -F "$unit|" "$ROOT/unit-flags.txt" 2>/dev/null | head -1 | cut -d'|' -f2- | tr -d '\r')"
+recipe="$flags $extra"
+if [ -f "$obj" ] && [ "$obj" -nt "$src" ] && [ "$(cat "$obj.recipe" 2>/dev/null)" = "$recipe" ] && [ -z "$FORCE" ]; then
+  echo "OK $unit"; exit 0
+fi
+rm -f "$obj"
+cd "$REPO" || exit 1
+"$TP/bin/win32/cl.exe" /nologo /c $flags $extra /D_XBOX /DXBOX /DNDEBUG \
+  /I "$ROOT/shim" /I "$BUILD/shim-upstream" /I include /I metadata/judge-inputs /I "$(dirname "$unit")" \
+  /I "$TP/include/xbox" /I "$XDK/include/xbox" \
+  "/Fo$obj" "$src" > "$log" 2>&1
+if [ -f "$obj" ]; then printf '%s' "$recipe" > "$obj.recipe"; echo "OK $unit"; else echo "FAIL $unit"; fi

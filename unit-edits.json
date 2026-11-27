@@ -1,0 +1,40 @@
+[
+  {
+    "unit": "tu/blamlibxbox/cinematics.cpp",
+    "why": "This XDK's d3d9.h brings in xbox.h, whose XVIDEO_MODE typedef collides with the game's own struct XVIDEO_MODE. Rename the XDK's while d3d9.h is read.",
+    "edits": [
+      {
+        "find": "#include <d3d9.h>",
+        "count": 1,
+        "replace": "#define XVIDEO_MODE XDK_XVIDEO_MODE\n#define PXVIDEO_MODE XDK_PXVIDEO_MODE\n#include <d3d9.h>\n#undef XVIDEO_MODE\n#undef PXVIDEO_MODE"
+      }
+    ]
+  },
+  {
+    "unit": "tu/blamlibxbox/state_variable_filter_effect.cpp",
+    "why": "std::_String_base (XDK 6130 C++ library) does not exist in this XDK's library; its two throw helpers are free functions there.",
+    "edits": [
+      {
+        "find": "std::_String_base::_Xran()",
+        "count": 2,
+        "replace": "std::_Xout_of_range(\"invalid string position\")"
+      },
+      {
+        "find": "std::_String_base::_Xlen()",
+        "count": 1,
+        "replace": "std::_Xlength_error(\"string too long\")"
+      }
+    ]
+  },
+  {
+    "unit": "tu/graphicslibxbox/rasterizer_resource_definitions.cpp",
+    "why": "XMVECTORI is an array in XDK 6130 and a struct in this XDK: take the constant's address before the cast.",
+    "edits": [
+      {
+        "find": "*(XMVECTOR*)k_",
+        "count": 3,
+        "replace": "*(const XMVECTOR*)&k_"
+      }
+    ]
+  }
+]

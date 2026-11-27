@@ -1,0 +1,11 @@
+upstream 684c2ae
+units OK 1094
+units SKIP 2
+undefined 404
+generated data 177
+generated pool-name 72
+generated stub 356
+generated tls 2
+generated zero 85
+generated zero-unknown 4
+dropped-pointers 212

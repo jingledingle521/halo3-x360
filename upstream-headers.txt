@@ -1,0 +1,6 @@
+# Upstream headers copied into build/shim-upstream at build time (one path per line, relative to upstream/).
+# Declarations of the XAudio 1 and XHV APIs the game source includes and the installed XDK no longer ships.
+port/sdk/xbox-api/include/xaudio.h
+port/sdk/xbox-api/include/xaudfx.h
+port/sdk/xbox-api/include/xauddefs.h
+port/sdk/xbox-api/include/xhv.h

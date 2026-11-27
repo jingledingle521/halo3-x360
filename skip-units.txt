@@ -1,0 +1,3 @@
+# Units not built for the 360: private internals of the XDK 6130 d3d9.lib; the installed d3d9.lib is linked instead.
+tu/d3d9/initialize.cpp
+tu/d3d9/query.cpp
