@@ -8,10 +8,13 @@ This supersedes the "never run" parts of STATUS.md and CHANGES.md. State on 2026
   effects, source voices) and network start-up, into rasterizer initialisation. Stopped there by memory: the game
   takes a fixed 444 MB block and the rest has to hold the image, the heap and Direct3D; a 164 KB vertex buffer could
   not be allocated. The LAN receive queues were then cut by 1 MB (unit-edits.json); not re-run on the console since.
-- **Xenia Canary:** further, because memory is not tight there: game initialisation completes, the intro movie file is
-  opened, the main menu map starts loading (tags read, section hashes computed). It then touches invalid memory on
-  the main thread (Xenia reports an unhandled exception) around `security_calculate_hash` during the map load.
-  **This is the open problem.** The screen is black in both: no frame has been presented yet.
+- **Xenia Canary:** further, because memory is not tight there: game initialisation completes, the main menu map
+  loads completely (tags, resource pages read and hashed), the loading threads finish and the game enters its main
+  loop (`XNotifyPositionUI`, `XamEnableInactivityProcessing`). Shortly after, every thread goes quiet and no frame has
+  been presented (`VdSwap` is never called). **This is the open problem.** The screen is black in both.
+- Fixed on 2026-11-28: the map load hung (and sometimes crashed Xenia) because the asynchronous I/O arena never created
+  its completion port, so no paged-resource read completed. Upstream creates the port in an initializer compiled only
+  for PC; unit-edits.json now runs it on the console too.
 
 ## The design the hardware forced: the retail data image
 
@@ -66,7 +69,11 @@ Xenia cannot do), `tools/run.py`. Launching over a title stopped at a fault usua
 
 ## Next
 
-1. The invalid access during the main menu map load (Xenia). On the console the same point would give a call chain.
+1. The stop after the main loop starts (Xenia: all threads quiet, no frame presented). A silent stop is what the
+   console's `tools/sample.py` answers directly (call chains of every thread); in Xenia the only tool is logging from
+   our own code. `x360_log_call_chain` in src/x360_host.cpp walks the guest stack and logs a named-able call chain
+   (resolve the addresses with build/link/pass2.map - halo3.map is the trial link's); every hash update goes through
+   `x360_hash_update`, which reports and parks a thread that hashes unmapped memory.
 2. Replace the XAudio2 output in src/x360_host.cpp with the kernel's render driver
    (`XAudioRegisterRenderDriverClient` / `XAudioSubmitRenderDriverFrame`): frees about 300 KB of code and 135 KB of
    data, which the layout and the console's memory both need. In Xenia the XAudio2 sink also stops taking audio.

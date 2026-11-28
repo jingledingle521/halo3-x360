@@ -7,5 +7,7 @@
 # installed XDK calls those ...SHA1Deprecated; its XHashMemoryUpdate/End take a context handle from a list instead.
 # Found in Xenia: the game's first XHashMemoryUpdate walked that (empty, uninitialised) list forever.
 XHashMemoryBegin=XHashMemoryBeginSHA1Deprecated
-XHashMemoryUpdate=XHashMemoryUpdateSHA1Deprecated
+XHashMemoryUpdate=x360_hash_update
 XHashMemoryEnd=XHashMemoryEndSHA1Deprecated
+# Diagnostics: every hash update goes through src/x360_host.cpp, which reports unmapped memory instead of crashing.
+XHashMemoryUpdateSHA1Deprecated=x360_hash_update

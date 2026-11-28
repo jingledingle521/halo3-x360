@@ -8,6 +8,7 @@
 #include <xtl.h>
 #include <xaudio2.h>
 #include <string.h>
+#include <stdio.h>
 
 #include "x360_config.h"
 
@@ -243,3 +244,61 @@ extern "C" void xhv_host_capture_close(void) {}
 // Upstream's Bink reader tells its PC renderer which texture memory it just wrote, so the renderer can upload it.
 // The console's textures are the memory the decoder wrote. To confirm: that nothing else (a cache flush) is needed.
 extern "C" void PORT_MS_ABI port_vk_texels_written(const void *base, unsigned int size) { (void)base; (void)size; }
+
+// ---- diagnostics ----------------------------------------------------------------------------------------------
+// thunks.txt sends the game's XHashMemoryUpdate (and the XDK's ...SHA1Deprecated, which the security code calls) here.
+// Xenia reports a bad guest pointer as a host crash with no guest address, and its log thread loses the last lines;
+// so a hash of memory that is not mapped is reported and the thread parked instead.
+extern "C" void *_ReturnAddress(void);
+#pragma intrinsic(_ReturnAddress)
+extern "C" VOID WINAPI XeCryptShaUpdate(PVOID state, CONST VOID *memory, DWORD size);
+
+static bool x360_mapped(const void *memory, DWORD size)
+{
+    unsigned a = (unsigned)memory;
+    if (a >= 0x82000000u && a + size <= 0x84000000u)   // the image: Xenia does not report a protection there
+        return true;
+    for (unsigned page = a & ~0xfffu; page < a + size; page += 0x1000u)
+        if (XQueryMemoryProtect((LPVOID)page) == 0)
+            return false;
+    return true;
+}
+
+// The caller chain, from the stack: a frame's first word is the caller's stack pointer, and a function saves its return
+// address 8 bytes below its caller's stack pointer. The own frame is found from a local's address (it lies above r1).
+static void x360_log_call_chain(unsigned return_address, const unsigned *local)
+{
+    const unsigned *sp = 0;
+    for (const unsigned *p = local; p > local - 0x200; --p) {
+        unsigned back = *p;
+        if (back > (unsigned)p && back - (unsigned)p < 0x2000 && !(back & 7) && *(const unsigned *)(back - 8) == return_address) {
+            sp = p;
+            break;
+        }
+    }
+    char text[256];
+    int n = sprintf_s(text, sizeof(text), "x360: chain sp %08x:", (unsigned)sp);
+    for (int depth = 0; sp && depth < 14 && n < (int)sizeof(text) - 12; ++depth) {
+        unsigned back = *sp;
+        if (back <= (unsigned)sp || back - (unsigned)sp > 0x40000)
+            break;
+        n += sprintf_s(text + n, sizeof(text) - n, " %08x", *(const unsigned *)(back - 8));
+        sp = (const unsigned *)back;
+    }
+    sprintf_s(text + n, sizeof(text) - n, "\n");
+    host_log(text);
+}
+
+extern "C" VOID WINAPI x360_hash_update(PVOID state, CONST VOID *memory, DWORD size)
+{
+    if (!x360_mapped(memory, size)) {
+        char text[256];
+        sprintf_s(text, sizeof(text), "x360: hash of memory that is not mapped: %08x size %08x from %08x; thread parked\n",
+                  (unsigned)memory, (unsigned)size, (unsigned)_ReturnAddress());
+        host_log(text);
+        x360_log_call_chain((unsigned)_ReturnAddress(), (const unsigned *)&text);
+        for (;;)
+            Sleep(1000);
+    }
+    XeCryptShaUpdate(state, memory, size);
+}

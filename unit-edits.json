@@ -171,5 +171,21 @@
         "replace": "#if 1\\1\nvoid *&sound_xaudio_waves_procedure_slot(unsigned int index);"
       }
     ]
+  },
+  {
+    "unit": "tu/blamlibxbox/cache_file_bulk_reader.cpp",
+    "why": "The asynchronous I/O arena's completion port is created by a start-up initializer that upstream compiles only for the PC hosts (its comment says the Xbox compiler emits one, but the variable's initializer is constant, so it does not). Without the port no read of the paged resources ever completes: found in Xenia, the main menu map load polled forever in update_with_quantum_entanglement. Run the same initializer from a C++ dynamic initializer, so the compiler emits the start-up table entry.",
+    "edits": [
+      {
+        "find": "#if !defined(_XBOX) || defined(__clang__)\n// Dynamic initialization of the arena",
+        "count": 1,
+        "replace": "#if 1\n// Dynamic initialization of the arena"
+      },
+      {
+        "find": "__attribute__((constructor)) static void asynchronous_io_arena_initialize(void)",
+        "count": 1,
+        "replace": "#if defined(_XBOX) && !defined(__clang__)\nstatic void asynchronous_io_arena_initialize(void);\nstatic int x360_asynchronous_io_arena_initialized = (asynchronous_io_arena_initialize(), 1);\nstatic void asynchronous_io_arena_initialize(void)\n#else\n__attribute__((constructor)) static void asynchronous_io_arena_initialize(void)\n#endif"
+      }
+    ]
   }
 ]
