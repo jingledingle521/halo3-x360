@@ -6,9 +6,9 @@
 //
 // Nothing here has been run on hardware yet. Marked "to confirm" where the behaviour is an assumption.
 #include <xtl.h>
-#include <xaudio2.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "x360_config.h"
 
@@ -103,74 +103,74 @@ extern "C" void port_audio_host_thread_join(void) { host_thread_join(&g_audio_th
 extern "C" int xhv_host_thread_start(void (*main)(void)) { return host_thread_start(&g_voice_thread, main); }
 extern "C" void xhv_host_thread_join(void) { host_thread_join(&g_voice_thread); }
 
-// ---- audio device: XAudio2 ----------------------------------------------------------------------------------
-// The engine hands over interleaved float frames at 48 kHz, stereo or 5.1. They are converted to 16-bit PCM and
-// queued on one XAudio2 source voice; write blocks while four buffers are queued, which is the pacing the sink
-// contract asks for (audio_host.h). To confirm: that this console's XAudio2 takes 16-bit PCM in native byte order.
+// ---- audio device: the kernel's render driver ---------------------------------------------------------------
+// The console's audio hardware takes one frame of 256 samples per channel every 5.33 ms (48 kHz), six channels
+// (front left, front right, centre, LFE, surround left, surround right), each channel's 256 floats one after another.
+// XAudio2 itself sits on this interface; going to it directly saves the XAudio2 library (300 KB of code), which the
+// memory budget needs. The kernel calls the registered client once per frame; the client submits the next frame the
+// engine has written, or silence. The engine's write blocks while the ring is full: that is the pacing the sink
+// contract asks for (audio_host.h). Interface as the console's XAudio2 uses it (not declared in the XDK headers).
+extern "C" LONG NTAPI XAudioRegisterRenderDriverClient(const DWORD *client, DWORD *driver);
+extern "C" LONG NTAPI XAudioUnregisterRenderDriverClient(DWORD driver);
+extern "C" LONG NTAPI XAudioSubmitRenderDriverFrame(DWORD driver, const float *samples);
 
 enum {
-    k_buffer_count = 8,       // more than can be queued, so a buffer is never rewritten while the voice holds it
-    k_buffer_frames = 1024,
-    k_queued_limit = 4,
+    k_frame_samples = 256,
+    k_ring_frames = 16,       // 85 ms
     k_stall_ms = 2000,
 };
 
-static IXAudio2 *g_xaudio2;
-static IXAudio2MasteringVoice *g_mastering_voice;
-static IXAudio2SourceVoice *g_source_voice;
+static DWORD g_render_driver;
+static DWORD g_render_client[2];
 static unsigned g_device_channels;
-static unsigned g_next_buffer;
-static short g_pcm[k_buffer_count][k_buffer_frames * 6];
+static float g_ring[k_ring_frames][6 * k_frame_samples];
+static float g_silence[6 * k_frame_samples];
+static volatile LONG g_ring_read, g_ring_write;   // frames; written by the client and by the engine only
+static unsigned g_fill;                           // samples of the frame being filled
+
+static void __cdecl render_client(void *context)
+{
+    (void)context;
+    LONG read = g_ring_read;
+    if (read != g_ring_write) {
+        __lwsync();
+        XAudioSubmitRenderDriverFrame(g_render_driver, g_ring[read % k_ring_frames]);
+        __lwsync();
+        g_ring_read = read + 1;
+    } else {
+        XAudioSubmitRenderDriverFrame(g_render_driver, g_silence);
+    }
+}
 
 static void device_close(void)
 {
-    if (g_source_voice != 0) {
-        g_source_voice->Stop(0, XAUDIO2_COMMIT_NOW);
-        g_source_voice->DestroyVoice();
-        g_source_voice = 0;
-    }
-    if (g_mastering_voice != 0) {
-        g_mastering_voice->DestroyVoice();
-        g_mastering_voice = 0;
-    }
-    if (g_xaudio2 != 0) {
-        g_xaudio2->Release();
-        g_xaudio2 = 0;
+    if (g_render_driver != 0) {
+        XAudioUnregisterRenderDriverClient(g_render_driver);
+        g_render_driver = 0;
     }
 }
 
 static int device_write(const float *frames, unsigned count)
 {
     while (count != 0) {
-        unsigned n = count < k_buffer_frames ? count : (unsigned)k_buffer_frames;
-        for (unsigned waited = 0;; waited++) {
-            XAUDIO2_VOICE_STATE state;
-            g_source_voice->GetState(&state);
-            if (state.BuffersQueued < k_queued_limit)
-                break;
+        for (unsigned waited = 0; g_ring_write - g_ring_read >= k_ring_frames; waited++) {
             if (waited >= k_stall_ms)
                 return 0;   // the device stopped taking audio
             Sleep(1);
         }
-        short *pcm = g_pcm[g_next_buffer];
-        g_next_buffer = (g_next_buffer + 1) % k_buffer_count;
-        unsigned samples = n * g_device_channels;
-        for (unsigned i = 0; i < samples; i++) {
-            float value = frames[i] * 32767.0f;
-            if (value > 32767.0f)
-                value = 32767.0f;
-            else if (value < -32768.0f)
-                value = -32768.0f;
-            pcm[i] = (short)(value < 0.0f ? value - 0.5f : value + 0.5f);
+        float *frame = g_ring[g_ring_write % k_ring_frames];
+        while (count != 0 && g_fill < k_frame_samples) {
+            for (unsigned c = 0; c < 6; c++)
+                frame[c * k_frame_samples + g_fill] = c < g_device_channels ? frames[c] : 0.0f;
+            frames += g_device_channels;
+            count--;
+            g_fill++;
         }
-        XAUDIO2_BUFFER buffer;
-        memset(&buffer, 0, sizeof(buffer));
-        buffer.AudioBytes = samples * sizeof(short);
-        buffer.pAudioData = (const BYTE *)pcm;
-        if (FAILED(g_source_voice->SubmitSourceBuffer(&buffer)))
-            return 0;
-        frames += samples;
-        count -= n;
+        if (g_fill == k_frame_samples) {
+            g_fill = 0;
+            __lwsync();
+            g_ring_write = g_ring_write + 1;
+        }
     }
     return 1;
 }
@@ -180,25 +180,16 @@ extern "C" int port_audio_host_open(const char *forced, unsigned channels, port_
     (void)forced;
     if (channels != 2 && channels != 6)
         return 0;
-    if (FAILED(XAudio2Create(&g_xaudio2, 0, XAUDIO2_DEFAULT_PROCESSOR)))
-        return 0;
-    WAVEFORMATEX format;
-    memset(&format, 0, sizeof(format));
-    format.wFormatTag = WAVE_FORMAT_PCM;
-    format.nChannels = (WORD)channels;
-    format.nSamplesPerSec = PORT_AUDIO_RATE;
-    format.wBitsPerSample = 16;
-    format.nBlockAlign = (WORD)(channels * 2);
-    format.nAvgBytesPerSec = PORT_AUDIO_RATE * channels * 2;
-    if (FAILED(g_xaudio2->CreateMasteringVoice(&g_mastering_voice, XAUDIO2_DEFAULT_CHANNELS, PORT_AUDIO_RATE, 0, 0, 0)) ||
-        FAILED(g_xaudio2->CreateSourceVoice(&g_source_voice, &format, 0, XAUDIO2_DEFAULT_FREQ_RATIO, 0, 0, 0)) ||
-        FAILED(g_source_voice->Start(0, XAUDIO2_COMMIT_NOW))) {
-        device_close();
+    g_device_channels = channels;
+    g_ring_read = g_ring_write = 0;
+    g_fill = 0;
+    g_render_client[0] = (DWORD)render_client;
+    g_render_client[1] = 0;
+    if (XAudioRegisterRenderDriverClient(g_render_client, &g_render_driver) < 0 || g_render_driver == 0) {
+        g_render_driver = 0;
         return 0;
     }
-    g_device_channels = channels;
-    g_next_buffer = 0;
-    sink->name = "xaudio2";
+    sink->name = "render driver";
     sink->channels = channels;
     sink->exact = 0;
     sink->write = device_write;
@@ -245,6 +236,7 @@ extern "C" void xhv_host_capture_close(void) {}
 // The console's textures are the memory the decoder wrote. To confirm: that nothing else (a cache flush) is needed.
 extern "C" void PORT_MS_ABI port_vk_texels_written(const void *base, unsigned int size) { (void)base; (void)size; }
 
+#pragma code_seg(".xtext")   // see link.sh: code that can live after the retail data image
 // ---- diagnostics ----------------------------------------------------------------------------------------------
 // thunks.txt sends the game's XHashMemoryUpdate (and the XDK's ...SHA1Deprecated, which the security code calls) here.
 // Xenia reports a bad guest pointer as a host crash with no guest address, and its log thread loses the last lines;
@@ -264,31 +256,6 @@ static bool x360_mapped(const void *memory, DWORD size)
     return true;
 }
 
-// The caller chain, from the stack: a frame's first word is the caller's stack pointer, and a function saves its return
-// address 8 bytes below its caller's stack pointer. The own frame is found from a local's address (it lies above r1).
-static void x360_log_call_chain(unsigned return_address, const unsigned *local)
-{
-    const unsigned *sp = 0;
-    for (const unsigned *p = local; p > local - 0x200; --p) {
-        unsigned back = *p;
-        if (back > (unsigned)p && back - (unsigned)p < 0x2000 && !(back & 7) && *(const unsigned *)(back - 8) == return_address) {
-            sp = p;
-            break;
-        }
-    }
-    char text[256];
-    int n = sprintf_s(text, sizeof(text), "x360: chain sp %08x:", (unsigned)sp);
-    for (int depth = 0; sp && depth < 14 && n < (int)sizeof(text) - 12; ++depth) {
-        unsigned back = *sp;
-        if (back <= (unsigned)sp || back - (unsigned)sp > 0x40000)
-            break;
-        n += sprintf_s(text + n, sizeof(text) - n, " %08x", *(const unsigned *)(back - 8));
-        sp = (const unsigned *)back;
-    }
-    sprintf_s(text + n, sizeof(text) - n, "\n");
-    host_log(text);
-}
-
 extern "C" VOID WINAPI x360_hash_update(PVOID state, CONST VOID *memory, DWORD size)
 {
     if (!x360_mapped(memory, size)) {
@@ -296,9 +263,102 @@ extern "C" VOID WINAPI x360_hash_update(PVOID state, CONST VOID *memory, DWORD s
         sprintf_s(text, sizeof(text), "x360: hash of memory that is not mapped: %08x size %08x from %08x; thread parked\n",
                   (unsigned)memory, (unsigned)size, (unsigned)_ReturnAddress());
         host_log(text);
-        x360_log_call_chain((unsigned)_ReturnAddress(), (const unsigned *)&text);
         for (;;)
             Sleep(1000);
     }
     XeCryptShaUpdate(state, memory, size);
 }
+
+// Main-thread sampler (diagnostics for Xenia, which cannot show where a guest thread is). A thread started before
+// main() looks at the main thread's stack every 10 seconds and logs the deepest chain of linked frames that still
+// reaches the start-up frames: for a thread that spins or waits, that is where it is (frames left below the live
+// ones by earlier calls can show up too; a chain that stays the same over several samples is the live one).
+// Enabled by HALO3_X360_SAMPLER=1 in halo3_x360.ini.
+static const unsigned *g_x360_main_stack_top;      // a start-up frame of the main thread, found from a local
+static const unsigned *g_x360_main_stack_low;
+
+static bool x360_code_address(unsigned a) { return a >= 0x82080000u && a < 0x82720000u && !(a & 3); }
+
+static bool x360_stack_word(const unsigned *p) { return p >= g_x360_main_stack_low && p < g_x360_main_stack_top + 0x400; }
+
+// Number of frames from p up to the start-up frames (0 if the chain breaks before).
+static int x360_chain_length(const unsigned *p, unsigned *out, int capacity)
+{
+    int n = 0;
+    while (x360_stack_word(p)) {
+        unsigned back = *p;
+        if (back <= (unsigned)p || back - (unsigned)p > 0x30000 || (back & 7) || !x360_stack_word((const unsigned *)back))
+            return 0;
+        unsigned lr = *(const unsigned *)(back - 8);
+        if ((const unsigned *)back >= g_x360_main_stack_top)
+            return n;
+        if (!x360_code_address(lr))
+            return 0;
+        if (n < capacity)
+            out[n] = lr;
+        ++n;
+        p = (const unsigned *)back;
+    }
+    return 0;
+}
+
+static DWORD WINAPI x360_main_stack_sampler(LPVOID)
+{
+    // Every 20 s: each chain that starts at a frame no lower chain already went through, lowest first (the live one
+    // is the one whose frames keep their contents; leftovers of earlier, deeper calls sit below it).
+    for (int tick = 1;; ++tick) {
+        Sleep(20000);
+        {   // Havok's thread memory object of the main thread (the value it puts in its TLS slot), and its vtable
+            const char *dump = x360_config("HALO3_X360_DUMP");
+            unsigned at = dump ? strtoul(dump, 0, 16) : 0;
+            for (int row = 0; at && row < 6; ++row) {
+                const unsigned *w = (const unsigned *)(at + row * 32);
+                if (row == 4)
+                    w = (const unsigned *)*(const unsigned *)at;   // the vtable
+                if (!x360_mapped(w, 32))
+                    break;
+                char text[160];
+                sprintf_s(text, sizeof(text), "x360: dump %08x: %08x %08x %08x %08x %08x %08x %08x %08x\n", (unsigned)w,
+                          w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+                host_log(text);
+            }
+        }
+        const unsigned *seen[64];
+        int seen_count = 0, printed = 0;
+        for (const unsigned *p = g_x360_main_stack_low; p < g_x360_main_stack_top && printed < 6; p += 2) {
+            bool known = false;
+            for (int i = 0; i < seen_count && !known; ++i)
+                known = seen[i] == p;
+            unsigned chain[24];
+            int n = known ? 0 : x360_chain_length(p, chain, 24);
+            if (n < 2)
+                continue;
+            char text[400];
+            int len = sprintf_s(text, sizeof(text), "x360: sample %ds sp %08x:", tick * 20, (unsigned)p);
+            for (int i = 0; i < n && i < 24 && len < (int)sizeof(text) - 12; ++i)
+                len += sprintf_s(text + len, sizeof(text) - len, " %08x", chain[i]);
+            sprintf_s(text + len, sizeof(text) - len, "\n");
+            host_log(text);
+            ++printed;
+            for (const unsigned *q = (const unsigned *)*p; seen_count < 64 && q < g_x360_main_stack_top; q = (const unsigned *)*q)
+                seen[seen_count++] = q;
+        }
+    }
+}
+
+static int x360_start_main_stack_sampler()
+{
+    const char *on = x360_config("HALO3_X360_SAMPLER");
+    if (!on || on[0] != '1')
+        return 0;
+    volatile unsigned marker = 0;
+    g_x360_main_stack_top = (const unsigned *)&marker;
+    g_x360_main_stack_low = (const unsigned *)(((unsigned)&marker - 0x3F000u) & ~0xFFFu);
+    while (XQueryMemoryProtect((LPVOID)g_x360_main_stack_low) == 0 && g_x360_main_stack_low < g_x360_main_stack_top)
+        g_x360_main_stack_low += 0x400;
+    CreateThread(0, 0x4000, x360_main_stack_sampler, 0, 0, 0);
+    return 1;
+}
+static int g_x360_main_stack_sampler_started = x360_start_main_stack_sampler();
+
+#pragma code_seg()
