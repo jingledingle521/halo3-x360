@@ -78,9 +78,8 @@ it.
 From vtables and RTTI records pulled in with retail data. One matters only if the game calls through that slot.
 Naming them upstream (`metadata/judge-inputs/retail-names.tsv`) resolves them to functions the source defines.
 
-### F. 212 pointers left null
-203 are RTTI records pointing at type descriptors (unused without RTTI). 9 are in `g_bink_sound_tracks`' retail
-neighbourhood. Listed in `build/link/gen/notes.txt`.
+### F. 203 pointers left null
+All are in RTTI records, pointing at type descriptors (unused without RTTI). Listed in `build/link/gen/notes.txt`.
 
 ### G. Microphone capture
 `xhv_host_capture_*` in `src/x360_host.cpp` report no device. Voice is receive-only until they are written.
