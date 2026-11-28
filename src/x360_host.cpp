@@ -7,6 +7,9 @@
 // Nothing here has been run on hardware yet. Marked "to confirm" where the behaviour is an assumption.
 #include <xtl.h>
 #include <xaudio2.h>
+#include <string.h>
+
+#include "x360_config.h"
 
 extern "C" {
 #include "audio/port_audio.h"
@@ -35,19 +38,23 @@ extern "C" void PORT_MS_ABI port_write_error(const char *text) { host_log(text);
 extern "C" void PORT_MS_ABI port_audio_log(const char *text) { host_log(text); }
 extern "C" void xhv_host_log(const char *text) { host_log(text); }
 
-// The console has no environment: every upstream switch read through these keeps its default.
+// The console has no environment: the names upstream reads from it come from game:\halo3_x360.ini (x360_config.cpp).
 extern "C" int PORT_MS_ABI port_audio_getenv(const char *name, char *value, unsigned capacity)
 {
-    (void)name;
-    if (capacity != 0)
-        value[0] = 0;
-    return 0;
+    const char *found = x360_config(name);
+    if (capacity == 0)
+        return 0;
+    value[0] = 0;
+    if (found == 0)
+        return 0;
+    unsigned length = (unsigned)strlen(found);
+    if (length > capacity - 1)
+        length = capacity - 1;
+    memcpy(value, found, length);
+    value[length] = 0;
+    return 1;
 }
-extern "C" const char *xhv_host_getenv(const char *name)
-{
-    (void)name;
-    return 0;
-}
+extern "C" const char *xhv_host_getenv(const char *name) { return x360_config(name); }
 
 extern "C" unsigned long long port_audio_host_time_us(void) { return host_time_us(); }
 extern "C" void port_audio_host_sleep_us(unsigned microseconds) { Sleep(microseconds < 1000 ? 1 : microseconds / 1000); }

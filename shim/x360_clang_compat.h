@@ -46,6 +46,7 @@
 #define X360_PASTE2(a, b) a##b
 #define X360_PASTE(a, b) X360_PASTE2(a, b)
 #define static_assert(condition, ...) typedef char X360_PASTE(x360_static_assert_, __LINE__)[(condition) ? 1 : -1]
+#define _Static_assert static_assert
 
 // ---- brace-initialized temporaries (`type{a, b}`), rewritten to these calls by unit-edits.json ----
 #ifdef __cplusplus
@@ -61,7 +62,7 @@ template <class T, class A, class B, class C> inline T x360_make(A a, B b, C c)
 }
 #endif
 
-// ---- atomics (32-bit objects only: every use upstream is an int, an unsigned or a pointer-sized flag) ----
+// ---- atomics (loads and stores up to 32 bits; exchanges and adds on 32-bit objects only) ----
 #ifdef __cplusplus
 extern "C" {
 long __cdecl _InterlockedCompareExchange(long volatile *destination, long exchange, long comparand);
@@ -76,16 +77,17 @@ long __cdecl _InterlockedExchangeAdd(long volatile *destination, long value);
 #define __ATOMIC_ACQ_REL 4
 #define __ATOMIC_SEQ_CST 5
 
+// A load or store of an aligned object no wider than a register is one instruction; the barriers give the ordering.
 template <class T> inline T x360_atomic_load(const volatile T *p)
 {
-    typedef char four_bytes[sizeof(T) == 4 ? 1 : -1];
+    typedef char at_most_four_bytes[sizeof(T) <= 4 ? 1 : -1];
     T value = *p;
     __lwsync();
     return value;
 }
 template <class T, class V> inline void x360_atomic_store(volatile T *p, V value)
 {
-    typedef char four_bytes[sizeof(T) == 4 ? 1 : -1];
+    typedef char at_most_four_bytes[sizeof(T) <= 4 ? 1 : -1];
     __lwsync();
     *p = (T)value;
     __sync();

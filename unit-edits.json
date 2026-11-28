@@ -96,5 +96,16 @@
         "replace": "word /* x360: big-endian console, no swap */"
       }
     ]
+  },
+  {
+    "unit": "port/sdk/online/lan.c",
+    "why": "C99 compound literals; the file is compiled as C++03 here.",
+    "edits": [
+      {
+        "regex": "[(]port_lan_address[)]\\s*[{]\\s*([^{};\\n]*?)\\s*[}]",
+        "count": 5,
+        "replace": "x360_make<port_lan_address>(\\1)"
+      }
+    ]
   }
 ]

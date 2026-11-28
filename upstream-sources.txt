@@ -25,3 +25,7 @@ port/sdk/runtime/zlib_shim.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtim
 port/sdk/xhv/xhv_engine.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h /DX360_KEYWORD_FINAL
 port/sdk/xhv/xhv_voice.c|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
 port/sdk/xhv/xhv_codec.c|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+# System Link over UDP: the XNet and Winsock functions the game calls, and the transport core.
+port/sdk/online/lan.c|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/online/xnet.c|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/online/winsock_offline.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
