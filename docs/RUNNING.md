@@ -7,7 +7,11 @@ This supersedes the "never run" parts of STATUS.md and CHANGES.md. State on 2026
 - **Xbox 360 (JTAG, over XBDM):** through shell start-up, graphics device, all of sound start-up (Waves DSP libraries,
   effects, source voices) and network start-up, into rasterizer initialisation. Stopped there by memory: the game
   takes a fixed 444 MB block and the rest has to hold the image, the heap and Direct3D; a 164 KB vertex buffer could
-  not be allocated. The LAN receive queues were then cut by 1 MB (unit-edits.json); not re-run on the console since.
+  not be allocated. The LAN receive queues were then cut by 1 MB (unit-edits.json). Re-run on 2026-11-28 (BadUpdate
+  console): same stop, 5 s in, `D3DVertexBuffer_Lock` on a buffer that could not be created, from
+  `rasterizer_main_initialize_loading_resources`. Memory is the blocker on hardware: the image's `.data` is 12.57 MB
+  against the retail 10.73 MB (code is within 70 KB of retail), and walkmem showed all physical memory committed.
+  About 2 MB has to come out of the image (or the heap) before the console gets further than this.
 - **Xenia Canary:** further, because memory is not tight there: game initialisation completes, the main menu map
   loads completely (tags, resource pages read and hashed), the loading threads finish and the game enters its main
   loop (`XNotifyPositionUI`, `XamEnableInactivityProcessing`). Shortly after, every thread goes quiet and no frame has
