@@ -21,7 +21,7 @@ mkdir -p "$L" "$BUILD/out"
 [ -f "$ROOT/retail/default.pe" ] || { echo "link.sh: retail/default.pe is missing (see the header of this script)"; exit 1; }
 
 cd "$BUILD"
-ls obj/*.obj | sed 's#^#"#; s#$#"#' > link/objs.rsp
+ls obj/*.obj xobj/*.obj 2>/dev/null | sed 's#^#"#; s#$#"#' > link/objs.rsp
 SDK_LIBS="$(grep -v '^#' "$ROOT/libs.txt" | tr '\n' ' ')"
 : > link/all-libs.txt
 for l in libcmt.lib libcpmt.lib oldnames.lib; do echo "$TP/lib/xbox/$l" >> link/all-libs.txt; done

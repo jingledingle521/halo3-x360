@@ -1,0 +1,4 @@
+# Upstream port/ sources the Xbox 360 build compiles as they are: path|compiler flags.
+# They are written against the Xbox SDK headers; shim/x360_clang_compat.h supplies the clang built-ins they use.
+# The game heap (ROCKALL_FRONT_END / ROCKALL_BACK_END): retail linked a prebuilt library this XDK does not have.
+port/sdk/kernel/rockall.cpp|/TP /O2 /FIx360_clang_compat.h

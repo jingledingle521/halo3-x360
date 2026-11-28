@@ -2,43 +2,104 @@
 
   prepare.py
 
-  build/override/<unit>     upstream units with the edits of unit-edits.json applied
+  build/override/<unit>     upstream units with the guards of enabled-guards.txt switched on and the edits of
+                            unit-edits.json applied
   build/shim-upstream/<h>   the upstream headers listed in upstream-headers.txt
 
-Nothing under upstream/ is modified. An edit whose text is no longer found the expected number of times stops the
-build: that is the signal that an upstream change touched something the 360 build depends on.
+Nothing under upstream/ is modified. An edit whose text is no longer found the expected number of times, or a guard
+whose identifier is no longer defined inside a PC-only guard, stops the build: that is the signal that an upstream
+change touched something the 360 build depends on.
 """
 import json
 import os
 import shutil
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from guards import scan
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.environ.get("X360_BUILD", os.path.join(ROOT, "build"))
 REPO = os.environ.get("HALO3_REPO", os.path.join(ROOT, "upstream"))
 
 problems = []
+texts = {}   # unit -> text with \n line ends
+eols = {}
 
-override = os.path.join(BUILD, "override")
-shutil.rmtree(override, ignore_errors=True)
+
+def load(unit):
+    if unit not in texts:
+        path = os.path.join(REPO, unit)
+        if not os.path.isfile(path):
+            problems.append("%s: no longer in upstream" % unit)
+            return None
+        with open(path, "r", encoding="latin-1", newline="") as f:
+            raw = f.read()
+        eols[unit] = "\r\n" if "\r\n" in raw else "\n"
+        texts[unit] = raw.replace("\r\n", "\n")
+    return texts[unit]
+
+
+guards_path = os.path.join(ROOT, "enabled-guards.txt")
+enabled = 0
+if os.path.isfile(guards_path):
+    wanted = {}
+    for line in open(guards_path, encoding="utf-8"):
+        line = line.strip()
+        if line and line[0] not in "#!":
+            unit, ident = line.split("|", 1)
+            wanted.setdefault(unit, []).append(ident)
+    for unit, idents in wanted.items():
+        text = load(unit)
+        if text is None:
+            continue
+        defs = scan(text)
+        lines = text.split("\n")
+        for ident in idents:
+            at = sorted({g for i, _, g in defs if i == ident})
+            if not at:
+                problems.append("%s: %s is no longer defined inside a PC-only guard" % (unit, ident))
+                continue
+            for g in at:
+                if not lines[g].startswith("#if 1 "):
+                    lines[g] = "#if 1 // x360: a relinked console build compiles this (was: %s)" % lines[g].strip()
+                    enabled += 1
+        texts[unit] = "\n".join(lines)
+
 for entry in json.load(open(os.path.join(ROOT, "unit-edits.json"), encoding="utf-8")):
-    path = os.path.join(REPO, entry["unit"])
-    if not os.path.isfile(path):
-        problems.append("%s: no longer in upstream" % entry["unit"])
+    text = load(entry["unit"])
+    if text is None:
         continue
-    with open(path, "r", encoding="latin-1", newline="") as f:
-        text = f.read()
-    eol = "\r\n" if "\r\n" in text else "\n"
     for edit in entry["edits"]:
         found = text.count(edit["find"])
         if found != edit["count"]:
             problems.append("%s: %r found %d times, expected %d" % (entry["unit"], edit["find"], found, edit["count"]))
             continue
-        text = text.replace(edit["find"], edit["replace"].replace("\n", eol))
-    out = os.path.join(override, entry["unit"])
+        text = text.replace(edit["find"], edit["replace"])
+    texts[entry["unit"]] = text
+
+override = os.path.join(BUILD, "override")
+stale = set()
+for base, _, files in os.walk(override):
+    for name in files:
+        stale.add(os.path.relpath(os.path.join(base, name), override).replace("\\", "/"))
+for unit, text in texts.items():
+    out = os.path.join(override, unit)
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    with open(out, "w", encoding="latin-1", newline="") as f:
-        f.write(text)
+    data = text.replace("\n", eols[unit])
+    stale.discard(unit)
+    # rewritten only when it changes, so unchanged units are not recompiled
+    if not os.path.isfile(out) or open(out, "r", encoding="latin-1", newline="").read() != data:
+        with open(out, "w", encoding="latin-1", newline="") as f:
+            f.write(data)
+for unit in stale:
+    os.remove(os.path.join(override, unit))
+    # the object was built from the override: make the unit compile again from upstream
+    name = unit[len("tu/"):].replace("/", "__")[:-len(".cpp")]
+    for ext in (".obj", ".obj.recipe"):
+        p = os.path.join(BUILD, "obj", name + ext)
+        if os.path.isfile(p):
+            os.remove(p)
 
 shim = os.path.join(BUILD, "shim-upstream")
 os.makedirs(shim, exist_ok=True)
@@ -67,4 +128,4 @@ if problems:
     for p in problems:
         print("  " + p)
     sys.exit(1)
-print("prepare: %d edited units, %d upstream headers" % (len(os.listdir(override)) and sum(len(f) for _, _, f in os.walk(override)), copied))
+print("prepare: %d units changed (%d guards switched on), %d upstream headers" % (len(texts), enabled, copied))

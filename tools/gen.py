@@ -77,7 +77,7 @@ for line in open(trial_map, encoding="latin-1"):
 
 owned = set()    # every address the metadata attributes to something: bounds for sizes
 # The map only lists what the trial link kept (/OPT:REF): add what the objects and the libraries can supply.
-defined |= defined_externals(glob.glob(os.path.join(BUILD, "obj", "*.obj")) + glob.glob(os.path.join(BUILD, "link", "*.obj")))
+defined |= defined_externals(glob.glob(os.path.join(BUILD, "obj", "*.obj")) + glob.glob(os.path.join(BUILD, "xobj", "*.obj")) + glob.glob(os.path.join(BUILD, "link", "*.obj")))
 defined -= undefined_set
 for lib in open(os.path.join(BUILD, "link", "all-libs.txt")).read().splitlines():
     if lib.strip():
@@ -312,7 +312,7 @@ def resolve(word, where):
     return (d.sym, 0)
 
 
-obj_relocs = relocs_to(glob.glob(os.path.join(BUILD, "obj", "*.obj")), undefined_set)
+obj_relocs = relocs_to(glob.glob(os.path.join(BUILD, "obj", "*.obj")) + glob.glob(os.path.join(BUILD, "xobj", "*.obj")), undefined_set)
 
 tls = []
 for name in undefined:

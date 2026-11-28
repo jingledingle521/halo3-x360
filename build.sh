@@ -33,5 +33,18 @@ if [ "$fail" != 0 ]; then
   done
   exit 1
 fi
+
+# Upstream port/ sources compiled as they are (upstream-sources.txt), into build/xobj.
+export MSYS_NO_PATHCONV=1
+XDK="${XDK_DIR:-E:/xdk360/XDK}"
+TP="$XDK/techpreview/jul12compiler"
+mkdir -p "$BUILD/xobj"
+rm -f "$BUILD"/xobj/*.obj
+grep -v '^#' "$ROOT/upstream-sources.txt" | tr -d '' | while IFS='|' read -r src flags; do
+  [ -n "$src" ] || continue
+  name="$(echo "$src" | sed 's#/#__#g; s#\.[a-z]*$##')"
+  "$TP/bin/win32/cl.exe" /nologo /c $flags /D_XBOX /DXBOX /DNDEBUG /I "$ROOT/shim" /I "$BUILD/shim-upstream"     /I include /I metadata/judge-inputs /I "$TP/include/xbox" /I "$XDK/include/xbox"     "/Fo$BUILD/xobj/$name.obj" "$src" > "$BUILD/log/x__$name.log" 2>&1 || { echo "FAILED $src"; cat "$BUILD/log/x__$name.log"; exit 1; }
+done
+echo "upstream sources: $(ls "$BUILD"/xobj/*.obj 2>/dev/null | wc -l) compiled"
 [ "$1" = compile ] && exit 0
 bash "$ROOT/link.sh"

@@ -1,0 +1,99 @@
+# Guards of upstream units that the Xbox 360 build switches on: unit|identifier.
+# The guard is the PC-only #if around the definition of that identifier. Each holds a definition upstream's
+# byte-matching console build takes from the retail image by address, and a relinked build has to compile.
+# Maintained by tools/guarded.py --write; a line starting with ! is a guard tried and rejected (with why).
+tu/ailibxbox/ai_dialogue.cpp|global_dialogue_priorities
+tu/ailibxbox/behavior.cpp|k_behavior_posture_info
+tu/ailibxbox/behavior.cpp|global_custom_behavior_list
+tu/ailibxbox/cl_engine.cpp|g_atom_definitions
+tu/binkxenon/dct.cpp|k_bink_quantization_tables
+!tu/blamlibxbox/animation_codecs.cpp|g_codec_descriptions  C2065: 'animation_codec_decompress_static' : undeclared identifier
+tu/blamlibxbox/animation_manager.cpp|g_mixing_board_definition_list
+tu/blamlibxbox/async.cpp|g_async_globals
+tu/blamlibxbox/authored_camera.cpp|g_camera_globals
+tu/blamlibxbox/autosave_queue.cpp|g_game_state_autosave_listener
+tu/blamlibxbox/bink_playback.cpp|g_bink_game_state_listener
+tu/blamlibxbox/cache_file_tag_resource_runtime.cpp|k_tag_resource_handler_table
+tu/blamlibxbox/cache_files_windows.cpp|g_cache_files_pending_load_listener
+tu/blamlibxbox/cache_files_windows.cpp|g_cache_files_windows_stream_state
+tu/blamlibxbox/debug_director.cpp|k_debug_director_camera_modes
+tu/blamlibxbox/effects.cpp|g_effect_budget_limits
+!tu/blamlibxbox/effects.cpp|g_effect_shader_cache  C2552: 's_gpu_global_vertex_shader<ConstantList>::constants' : non-aggregates cannot be initialized with initializer lis
+tu/blamlibxbox/effects.cpp|g_particle_default_used_states
+tu/blamlibxbox/game.cpp|k_zero_identifier
+tu/blamlibxbox/game_engine_infection.cpp|g_infection_variant
+tu/blamlibxbox/game_engine_juggernaut.cpp|g_juggernaut_variant
+tu/blamlibxbox/game_engine_king.cpp|g_king_variant
+tu/blamlibxbox/game_engine_notifications.cpp|k_game_engine_invalid_dead_point
+tu/blamlibxbox/game_engine_oddball.cpp|g_oddball_variant
+tu/blamlibxbox/game_engine_scoring.cpp|k_game_engine_scoring_keys_default
+tu/blamlibxbox/game_engine_slayer.cpp|slayer_variant
+tu/blamlibxbox/game_engine_spawn_influencer.cpp|game_engine_build_netgame_goal_spawn_influencer
+tu/blamlibxbox/game_results.cpp|g_game_results_incremental_storage
+tu/blamlibxbox/game_sound.cpp|k_object_impulse_sound_trackers
+tu/blamlibxbox/game_state.cpp|g_game_state_save_listener
+tu/blamlibxbox/game_state.cpp|g_game_state_load_listener
+!tu/blamlibxbox/game_state.cpp|g_contrail_export_layout  C2146: syntax error : missing ';' before identifier 'g_contrail_export_layout'
+tu/blamlibxbox/game_state.cpp|g_game_state_compressor_listener
+tu/blamlibxbox/game_state_procs.cpp|g_game_state_unlock_procs
+tu/blamlibxbox/geometry_sampling.cpp|g_geometry_sampling_use_sky_lighting
+tu/blamlibxbox/havok_component.cpp|havok_component_delete_phantom_bodies
+tu/blamlibxbox/havok_halo_external.cpp|halo_external_breakpoint
+!tu/blamlibxbox/havok_memory.cpp|havok_aligned_free  C3861: '__builtin_trap': identifier not found
+!tu/blamlibxbox/havok_shapes.cpp|havok_next_thread_paramerters_get  C3861: '__builtin_trap': identifier not found
+tu/blamlibxbox/hs_runtime.cpp|k_hs_value_type_sizes
+tu/blamlibxbox/main.cpp|disable_main_loop_throttle
+tu/blamlibxbox/particle_system.cpp|g_player_render_tuning
+tu/blamlibxbox/point_physics.cpp|antenna_update_time_step
+tu/blamlibxbox/saved_game_files.cpp|g_game_state_after_load_handlers
+tu/blamlibxbox/sound_manager.cpp|g_sound_initialization_count
+tu/blamlibxbox/sound_manager.cpp|debug_sound_force_first_person_listener
+tu/blamlibxbox/sound_xaudio_xenon.cpp|g_xaudio_waves_procedures_imported
+tu/blamlibxbox/sound_xaudio_xenon.cpp|k_xaudio_environment_entries_2
+tu/blamlibxbox/sound_xaudio_xenon.cpp|k_waves_library_versions
+tu/blamlibxbox/tag_resource_cache_paging.cpp|k_deflate_code_length_order
+tu/blamlibxbox/unicode.cpp|k_unicode_escape_table
+tu/blamlibxbox/visibility_collection.cpp|g_visibility_globals
+tu/blamlibxbox/visibility_collection.cpp|g_local_random_seed
+!tu/graphicslibxbox/contrail_gpu.cpp|g_contrail_spawn_shaders  C2552: 's_gpu_vertex_shader<ConstantList>::constants' : non-aggregates cannot be initialized with initializer list
+!tu/graphicslibxbox/contrail_gpu.cpp|g_contrail_render_vertex_shader  C2552: 's_gpu_update_shader_pair<ConstantList>::constants' : non-aggregates cannot be initialized with initializer list
+!tu/graphicslibxbox/contrail_gpu.cpp|g_contrail_gpu_vertex_buffer  C2552: 'g_contrail_gpu_vertex_buffer' : non-aggregates cannot be initialized with initializer list
+!tu/graphicslibxbox/contrail_gpu.cpp|g_contrail_frame_vertex_buffer  C2552: 'g_contrail_frame_vertex_buffer' : non-aggregates cannot be initialized with initializer list
+!tu/graphicslibxbox/contrail_gpu.cpp|g_contrail_frame_shader_pair  C2552: 's_gpu_vertex_shader<ConstantList>::constants' : non-aggregates cannot be initialized with initializer list
+tu/graphicslibxbox/light_volume_gpu.cpp|k_light_volume_render_required
+!tu/graphicslibxbox/light_volume_gpu.cpp|g_light_volume_gpu_update_shader  C2552: 's_gpu_vertex_shader<ConstantList>::constants' : non-aggregates cannot be initialized with initializer list
+!tu/graphicslibxbox/light_volume_gpu.cpp|g_light_volume_gpu_buffer  C2552: 'g_light_volume_gpu_buffer' : non-aggregates cannot be initialized with initializer list
+!tu/graphicslibxbox/light_volume_gpu.cpp|g_light_volume_gpu_render_shader  C2552: 's_gpu_global_vertex_shader<ConstantList>::constants' : non-aggregates cannot be initialized with initializer lis
+!tu/graphicslibxbox/particle_block.cpp|g_particle_spawn_shaders  C2552: 's_gpu_vertex_shader<ConstantList>::constants' : non-aggregates cannot be initialized with initializer list
+!tu/graphicslibxbox/particle_block.cpp|g_particle_update_shaders  C2552: 's_gpu_vertex_shader<ConstantList>::constants' : non-aggregates cannot be initialized with initializer list
+!tu/graphicslibxbox/particle_block.cpp|g_particle_render_model_vertex_shader  C2552: 's_gpu_global_vertex_shader<ConstantList>::constants' : non-aggregates cannot be initialized with initializer lis
+tu/graphicslibxbox/particle_block.cpp|k_particle_block_7slot_required
+!tu/graphicslibxbox/particle_block.cpp|g_particle_gpu_vertex_buffer  C2552: 'g_particle_gpu_vertex_buffer' : non-aggregates cannot be initialized with initializer list
+tu/graphicslibxbox/particle_block.cpp|k_particle_default_gpu_variant
+tu/graphicslibxbox/rasterizer_states.cpp|g_rasterizer_stencil_ref
+tu/graphicslibxbox/rasterizer_xenon_main.cpp|g_rasterizer_max_ps_gprs
+tu/graphicslibxbox/rasterizer_xenon_main.cpp|g_rasterizer_xenon_device_info
+tu/graphicslibxbox/render_lens_flares.cpp|g_lens_flare_globals
+tu/graphicslibxbox/render_method_submit.cpp|g_render_method_submit_extern_constant_47
+tu/graphicslibxbox/render_objects.cpp|k_render_object_type_flag_16
+!tu/graphicslibxbox/render_structure.cpp|render_decorators  C2065: 'g_player_render_tuning' : undeclared identifier
+tu/graphicslibxbox/render_water.cpp|g_water_refraction_enabled
+tu/graphicslibxbox/render_water.cpp|k_water_tessellation_primitive_counts
+tu/graphicslibxbox/render_water.cpp|g_water_camera_in_water
+tu/hkdynamics/hkEntity.cpp|phys_max_size_motion_vtable
+tu/interfacelibxbox/c_player_marketplace.cpp|g_marketplace_http_downloader
+tu/interfacelibxbox/gui_screen_pregame_lobby.cpp|create_bitmap_widget
+tu/interfacelibxbox/gui_screen_pregame_lobby.cpp|initialize_datasource
+tu/interfacelibxbox/user_interface.cpp|g_user_interface_main_menu_music_active
+tu/interfacelibxbox/user_interface.cpp|g_eula_accepted
+tu/networkinglibxbox/network_configuration.cpp|g_network_configuration_state
+tu/networkinglibxbox/network_configuration.cpp|g_network_configuration
+tu/networkinglibxbox/network_globals.cpp|g_online_url_name_globals
+!tu/networkinglibxbox/network_session_interface.cpp|g_network_online_connected  C3861: 'alias': identifier not found
+tu/networkinglibxbox/network_webstats.cpp|g_webstats_globals
+tu/networkinglibxbox/online_achievements.cpp|g_achievement_globals
+tu/networkinglibxbox/online_service_record.cpp|g_online_service_record_manager
+tu/networkinglibxbox/simulation_game_objects.cpp|event_can_be_transmitted
+tu/objectslibxbox/giants.cpp|g_giant_scratch_orientations
+tu/objectslibxbox/objects.cpp|g_object_node_orientation_scratch
+tu/ailibxbox/ai_atoms.cpp|g_atom_action
