@@ -1,5 +1,8 @@
 # Status
 
+> **Update 2026-11-27:** the build has been run on a console and in Xenia. Read [RUNNING.md](RUNNING.md) first: it records how far it gets, the retail-data-image design that replaced the per-symbol fill described below, and what is next.
+
+
 As of 2026-11-27, upstream 684c2ae.
 
 | Step | State |

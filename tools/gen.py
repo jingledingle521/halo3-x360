@@ -1,14 +1,27 @@
-"""Define what the Xbox 360 link leaves undefined, from the owner's retail image.
+"""Give the Xbox 360 link the retail image's data, at the retail addresses, and define what is left undefined.
 
   gen.py TRIAL.log TRIAL.map OUT_DIR
 
-Reads the trial link's unresolved symbols and its map (what is defined), the repo's address metadata and fill specs,
-and retail/default.pe. Writes OUT_DIR/fill.obj (data with retail contents, pointers as relocations; zeroed storage;
-function stubs that name themselves and stop) and OUT_DIR/manifest.tsv (one row per generated symbol), plus
-OUT_DIR/checks.tsv, which verify.py compares against the linked image.
+Upstream's console code is written to be linked exactly where the retail image is: it reaches variables through
+structs laid over several units' globals, reads constants at fixed offsets from a neighbour, names one variable twice,
+and holds tables of plain retail addresses. So this build keeps the retail image's data where it was:
 
-Unlike the PC build's retailfill there is no byte swapping and no ABI adaptation: the console build has the retail
-image's byte order, pointer size and calling convention.
+  .rdata   from the end of the import table to the end of the section  -> fill.obj's first .rdata contribution
+  .data    from the end of the start-up tables to the end of the section (the part without file content is zeros)
+           -> fill.obj's first .data contribution
+
+Every name the metadata gives an address in those ranges is defined at that position. Words of the copy that point at
+retail code are relocations to the function of that name in this link (a stub that reports its name where the source
+has none); pointers to data need no change, the data being where it was. A unit that defines one of these names
+itself is trimmed (tools/objtrim.py) when its definition has the retail contents; when the contents differ the unit's
+definition is kept and pointers to it are redirected (reported in notes.txt).
+
+link.sh checks after the link that both copies landed on the retail addresses, and adjusts the padding
+(OUT_DIR/pads.txt) until they do.
+
+Also written: stubs for undefined functions, thread-local variables, aliases, the few names without a retail
+address; manifest.tsv (one row per generated symbol), checks.tsv (for verify.py), externalize.txt (for objtrim.py),
+anchors.txt (the two addresses link.sh checks), notes.txt.
 """
 import glob
 import os
@@ -18,18 +31,32 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import coff
-from coffread import defined_externals, library_symbols, relocs_to, initialized_externals
+from coffread import defined_externals, library_symbols, relocs_to
+from objtrim import scan, scan_statics
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.environ.get("X360_BUILD", os.path.join(ROOT, "build"))
 REPO = os.environ.get("HALO3_REPO", os.path.join(ROOT, "upstream"))
 BASE = 0x82000000
-RDATA = (0x400, 0x5DA00)
-TEXT = ((0x80000, 0x70E600), (0x70E600, 0x720000))  # .text, BINK
-DATA = (0x720000, 0x11DB600)
-MAX_GAP = 0x10000
 
 image = bytearray(open(os.path.join(ROOT, "retail", "default.pe"), "rb").read())
+
+
+def retail_sections():
+    e = struct.unpack_from("<I", image, 0x3C)[0]
+    n = struct.unpack_from("<H", image, e + 6)[0]
+    o = e + 24 + struct.unpack_from("<H", image, e + 20)[0]
+    out = {}
+    for k in range(n):
+        name = bytes(image[o:o + 8]).rstrip(b"\0").decode()
+        vsize, va, rsize = struct.unpack_from("<III", image, o + 8)
+        out[name] = (va, vsize, rsize)
+        o += 40
+    return out
+
+
+SECTIONS = retail_sections()
+TEXT = tuple((SECTIONS[n][0], SECTIONS[n][0] + SECTIONS[n][1]) for n in (".text", "BINK") if n in SECTIONS)
 
 
 def be32(rva):
@@ -38,10 +65,6 @@ def be32(rva):
 
 def in_text(rva):
     return any(lo <= rva < hi for lo, hi in TEXT)
-
-
-def in_image(word):
-    return BASE <= word < BASE + len(image)
 
 
 def is_function_name(name):
@@ -54,6 +77,26 @@ def is_function_name(name):
     if not m:
         return None
     return not m.group(1).isdigit()
+
+
+# The copied ranges. Before them sit this image's own import table and C run-time start-up tables, which are not the
+# retail ones: the retail import table is words of the form 0x00..0x03 xx xx xx, its start-up tables code pointers.
+r = SECTIONS[".rdata"][0]
+while be32(r) == 0 or (be32(r) >> 24) <= 3:
+    r += 4
+R0, R1 = r, SECTIONS[".rdata"][0] + SECTIONS[".rdata"][1]
+d = SECTIONS[".data"][0]
+while be32(d) == 0 or in_text(be32(d) - BASE):
+    d += 4
+D0, DI, D1 = d, SECTIONS[".data"][0] + SECTIONS[".data"][2], SECTIONS[".data"][0] + SECTIONS[".data"][1]
+
+
+def in_r(rva):
+    return R0 <= rva < R1
+
+
+def in_d(rva):
+    return D0 <= rva < D1
 
 
 # ---- inputs ---------------------------------------------------------------------------------------------------
@@ -69,21 +112,14 @@ for line in open(trial_log, encoding="latin-1"):
             undefined.append(name)
 undefined_set = set(undefined)
 
-defined = set()
-for line in open(trial_map, encoding="latin-1"):
-    m = re.match(r"\s[0-9a-f]{4}:[0-9a-f]{8}\s+(\S+)\s+([0-9a-f]{8})\s", line)
-    if m and m.group(2) != "00000000" and m.group(1) not in undefined_set:
-        defined.add(m.group(1))
-
-owned = set()    # every address the metadata attributes to something: bounds for sizes
-# The map only lists what the trial link kept (/OPT:REF): add what the objects and the libraries can supply.
-defined |= defined_externals(glob.glob(os.path.join(BUILD, "obj", "*.obj")) + glob.glob(os.path.join(BUILD, "xobj", "*.obj")) + glob.glob(os.path.join(BUILD, "link", "*.obj")))
-defined -= undefined_set
+objects = glob.glob(os.path.join(BUILD, "obj", "*.obj")) + glob.glob(os.path.join(BUILD, "xobj", "*.obj"))
 library_names = set()
 for lib in open(os.path.join(BUILD, "link", "all-libs.txt")).read().splitlines():
     if lib.strip():
         library_names |= library_symbols(lib.strip())
-defined |= library_names - undefined_set
+# names another object can link against (the map also lists file-local symbols, which cannot be linked to)
+linkable = (defined_externals(objects + glob.glob(os.path.join(BUILD, "link", "*.obj"))) | library_names) - undefined_set
+units = scan(objects)   # data definitions of the objects
 
 names = {}       # rva -> [names], in order of trust
 spec_names = {}  # rva -> name (a spec's `name` line wins)
@@ -95,41 +131,32 @@ def add_name(rva, name):
         lst.append(name)
 
 
+unit_names = {}   # object stem -> {name: rva}: what a unit's own annotations say (for its file-static variables)
 for root in (os.path.join(REPO, "tu"), os.path.join(BUILD, "override", "tu")):
     for path in glob.glob(os.path.join(root, "**", "*.cpp"), recursive=True):
+        stem = os.path.relpath(path, root).replace("\\", "/")[:-4].replace("/", "__")
         for line in open(path, encoding="latin-1"):
             if line.startswith("// @address "):
                 parts = line.split()
                 if len(parts) >= 4:
                     add_name(int(parts[2], 16), parts[3])
+                    unit_names.setdefault(stem, {})[parts[3]] = int(parts[2], 16)
 for line in list(open(os.path.join(REPO, "metadata/matching/data-owners.tsv"), encoding="latin-1"))[1:]:
     f = line.rstrip("\n").split("\t")
     if len(f) >= 6 and f[5] == "0" and f[4]:
         add_name(int(f[0], 16) - BASE, f[4])
-    if len(f) >= 1 and f[0].startswith("0x"):
-        owned.add(int(f[0], 16) - BASE)
-retail_function_size = {}
+function_starts = set()
 for line in list(open(os.path.join(REPO, "metadata/judge-inputs/retail-names.tsv"), encoding="latin-1"))[1:]:
     f = line.rstrip("\n").split("\t")
     if len(f) >= 7 and f[6]:
         rva = int(f[0], 16)
         add_name(rva, f[6])
-        retail_function_size[rva] = int(f[1])
+        function_starts.add(rva)
         for alias in (f[10].split(",") if len(f) > 10 and f[10] else []):
             add_name(rva, alias.strip())
 
-
-class Datum:
-    def __init__(self, sym, rva, layout=None, size=None, origin="auto"):
-        self.sym, self.rva, self.layout, self.origin = sym, rva, layout, origin
-        self.size = size
-        self.aliases = []
-
-
 WIDTH = {"p": 4, "w": 4, "a": 4, "t": 4, "q": 8, "h": 2, "b": 1, "z": 1}
-spec_datums = {}   # sym -> Datum
-spec_by_rva = {}
-pool = None
+spec_datums = []   # (name, rva, layout)
 aliases = {}       # undefined name -> the name that defines it
 
 for path in sorted(glob.glob(os.path.join(REPO, "port/probe/fill/*.spec"))):
@@ -139,11 +166,10 @@ for path in sorted(glob.glob(os.path.join(REPO, "port/probe/fill/*.spec"))):
             continue
         if f[0] == "name" and len(f) == 3:
             rva = int(f[1], 16)
-            rva -= BASE if rva >= BASE else 0
-            spec_names[rva] = f[2]
+            spec_names[rva - (BASE if rva >= BASE else 0)] = f[2]
         elif f[0] == "pool" and len(f) == 4:
-            lo, hi = (int(x, 16) for x in f[2:4])
-            pool = (f[1], lo - (BASE if lo >= BASE else 0), hi - (BASE if hi >= BASE else 0))
+            lo = int(f[2], 16)
+            add_name(lo - (BASE if lo >= BASE else 0), f[1])
         elif f[0] == "patch" and len(f) == 3:
             at = int(f[1], 16)
             at -= BASE if at >= BASE else 0
@@ -166,216 +192,124 @@ for path in sorted(glob.glob(os.path.join(REPO, "port/probe/fill/*.spec"))):
                 elif len(tok) > 1:
                     count = int(tok[1:])
                 layout.extend([(kind, target)] * count)
-            d = Datum(f[1], rva, layout, sum(WIDTH[k] for k, _ in layout), "spec")
-            spec_datums[d.sym] = d
-            spec_by_rva.setdefault(rva, d)
+            spec_datums.append((f[1], rva, layout))
+            add_name(rva, f[1])
 
 alias_path = os.path.join(REPO, "port/probe/fill/aliases.ld")
 for m in re.finditer(r'"([^"]+)"\s*=\s*"([^"]+)"\s*;', open(alias_path, encoding="latin-1").read()):
     aliases[m.group(1).replace("!", "@")] = m.group(2).replace("!", "@")
-
 # This build's own alternate names (aliases.txt), for functions the installed XDK provides under another name.
 for line in open(os.path.join(ROOT, "aliases.txt"), encoding="utf-8"):
     line = line.split("#")[0].strip()
     if "=" in line:
         aliases[line.split("=", 1)[0].strip()] = line.split("=", 1)[1].strip()
 
-known = sorted(set(names) | set(spec_names) | {d.rva for d in spec_datums.values()} | owned)
-
-
-def gap_size(rva):
-    import bisect
-    i = bisect.bisect_right(known, rva)
-    nxt = known[i] if i < len(known) else rva + MAX_GAP
-    return max(4, min(nxt - rva, MAX_GAP))
-
-
-def retail_address(name):
-    """The retail address of a symbol the link wants, or None."""
-    if name in spec_datums:
-        return spec_datums[name].rva
-    for rva, n in spec_names.items():
-        if n == name:
-            return rva
-    return name_to_rva.get(name)
-
-
 name_to_rva = {}
+for rva, n in spec_names.items():
+    name_to_rva.setdefault(n, rva)
 for rva, lst in names.items():
     for n in lst:
         name_to_rva.setdefault(n, rva)
 
-# ---- what to generate -----------------------------------------------------------------------------------------
-scheduled = {}     # sym -> Datum (data with a retail address)
-order = []
-stubs = {}         # function name -> why
-zero_unknown = []  # data names with no retail address
+
+# One variable, a C name and a C++ name: the metadata records a global under its plain name, and a unit may define it
+# as a C++ global while another refers to it as extern "C" (or the other way round). Both are the retail variable.
+plain_cxx = {}
+for sym in units:
+    if sym.startswith("?") and not sym.startswith("??") and "@@3" in sym and sym not in name_to_rva:
+        plain_cxx.setdefault(sym[1:].split("@")[0], []).append(sym)
+for plain, syms in plain_cxx.items():
+    if len(syms) == 1 and plain in name_to_rva and plain not in units:
+        add_name(name_to_rva[plain], syms[0])
+        name_to_rva[syms[0]] = name_to_rva[plain]
+
+
+def candidates(rva):
+    return ([spec_names[rva]] if rva in spec_names else []) + names.get(rva, [])
+
+
+# ---- which names live in the retail copy -----------------------------------------------------------------------
 notes = []
-dropped = []   # pointers this tool could not carry over
+data_names = {}    # name -> rva, defined in the copy
+externalize = set()
+kept = {}          # rva -> the unit's own symbol (contents differ from the retail image)
 
 
-pool_members = []
-pool_datum = None
+def same_contents(u, rva):
+    end = R1 if in_r(rva) else DI
+    data = u["data"]
+    n = len(data)
+    retail = bytes(image[rva:min(rva + n, end)]).ljust(n, b"\0") if rva < end else bytes(n)
+    if data == retail:
+        return True
+    skip = set()
+    for off in u["relocs"]:
+        skip.update(range(off, off + 4))
+    return all(data[i] == retail[i] or i in skip for i in range(n))
 
 
-def schedule(d):
-    """Queue a datum. A words-only spec datum inside the pool range becomes a name inside the one pool datum, at its
-    retail offset, as in the PC build: source reads the retail constant pool at fixed offsets from such names."""
-    global pool_datum
-    if d.sym in scheduled:
-        return scheduled[d.sym]
-    if pool and d.origin == "spec" and pool[1] <= d.rva < pool[2] and all(k == "w" for k, _ in d.layout):
-        if pool_datum is None:
-            n = (pool[2] - pool[1]) // 4
-            pool_datum = Datum(pool[0], pool[1], [("w", None)] * n, 4 * n, "pool")
-            scheduled[pool_datum.sym] = pool_datum
-            order.append(pool_datum)
-        scheduled[d.sym] = d
-        pool_members.append(d)
-        return d
-    scheduled[d.sym] = d
-    order.append(d)
-    return d
-
-
-def schedule_name(name, rva):
-    if name in spec_datums:
-        return schedule(spec_datums[name])
-    if rva in spec_by_rva and spec_by_rva[rva].sym not in defined:
-        d = schedule(spec_by_rva[rva])
-        if name != d.sym and name not in d.aliases:
-            d.aliases.append(name)
-        return d
-    for d in order:
-        if d.rva == rva and d.origin == "auto" and d.sym != name:
-            # a second generated name for the same retail address: one variable
-            if name not in d.aliases:
-                d.aliases.append(name)
-            scheduled[name] = d
-            return d
-    return schedule(Datum(name, rva, None, gap_size(rva)))
-
-
-def looks_like_string(rva):
-    n = 0
-    while rva + n < len(image) and image[rva + n] != 0:
-        c = image[rva + n]
-        if (c < 0x20 and c not in (9, 10, 13)) or c >= 0x7F:
-            return 0
-        n += 1
-        if n > 4096:
-            return 0
-    return n
-
-
-def containing(rva):
-    """A scheduled datum that holds this address, if any."""
-    for d in order:
-        if d is not pool_datum and d.rva <= rva < d.rva + d.size:
-            return d
-    return None
-
-
-def resolve(word, where):
-    """A pointer word of the retail image -> (symbol, displacement) in this link, or None to keep the word."""
-    if word == 0:
-        return None
-    if not in_image(word):
-        return None
-    rva = word - BASE
-    d = containing(rva)
-    if d is not None:
-        return (d.sym, rva - d.rva)
-    cands = ([spec_names[rva]] if rva in spec_names else []) + names.get(rva, [])
-    for n in cands:
-        if n in defined:
-            return (n, 0)
-    if in_text(rva):
-        if cands:
-            n = cands[0]
-            stubs.setdefault(n, "pointed to by %s" % where)
-            return (n, 0)
-        n = "retail_fn_%06x" % rva
-        stubs.setdefault(n, "unnamed retail function, pointed to by %s" % where)
-        return (n, 0)
-    if rva in spec_by_rva:
-        return (schedule(spec_by_rva[rva]).sym, 0)
-    for n in cands:
-        if is_function_name(n) is not True:
-            return (schedule_name(n, rva).sym, 0)
-    length = looks_like_string(rva)
-    if length and not cands:
-        return (schedule(Datum("retail_str_%06x" % rva, rva, [("b", None)] * (length + 1), length + 1, "string")).sym, 0)
-    # an address inside a named datum
-    import bisect
-    i = bisect.bisect_right(known, rva) - 1
-    if i >= 0 and rva - known[i] < MAX_GAP and not in_text(known[i]):
-        start = known[i]
-        for n in ([spec_names[start]] if start in spec_names else []) + names.get(start, []):
-            if n in defined:
-                return (n, rva - start)
-        if start in spec_by_rva or names.get(start):
-            n = spec_by_rva[start].sym if start in spec_by_rva else names[start][0]
-            d = schedule_name(n, start)
-            if rva < d.rva + d.size:
-                return (d.sym, rva - d.rva)
-    if not (RDATA[0] <= rva < RDATA[1]):
-        # not copied: a second copy of a game global would silently diverge from the one the source defines
-        dropped.append("%s -> 0x%06x: unnamed writable data, pointer left null" % (where, rva))
-        return ("", 0)
-    d = schedule(Datum("retail_%06x" % rva, rva, None, gap_size(rva), "anonymous"))
-    return (d.sym, 0)
-
-
-obj_relocs = relocs_to(glob.glob(os.path.join(BUILD, "obj", "*.obj")) + glob.glob(os.path.join(BUILD, "xobj", "*.obj")), undefined_set)
-
-# names another object can really link against (the map also lists file-local symbols)
-linkable = defined_externals(glob.glob(os.path.join(BUILD, "obj", "*.obj")) + glob.glob(os.path.join(BUILD, "xobj", "*.obj"))) - undefined_set
-
-# ---- the retail image's zero-initialised data, mirrored -----------------------------------------------------------
-# Upstream's console code reads variables where the retail image keeps them: a struct laid over several units'
-# globals, a neighbour reached by offset, one variable under two names. In the retail image all of that is the part
-# of .data that has no file content. fill.obj reserves a block of the same size and defines every named variable at
-# its retail offset in it; it is linked first, so these definitions are the ones kept and every reference - also from
-# the unit that defines the variable itself - lands in the mirror, at the retail layout.
-# Not covered: file-static variables (a static cannot be redefined from outside; see retail-layout-guards.txt) and
-# variables a unit defines with initial content.
-def retail_bss_range():
-    e = struct.unpack_from("<I", image, 0x3C)[0]
-    n = struct.unpack_from("<H", image, e + 6)[0]
-    o = e + 24 + struct.unpack_from("<H", image, e + 20)[0]
-    for k in range(n):
-        if bytes(image[o:o + 8]).rstrip(b"\0") == b".data":
-            vsize, va, rsize = struct.unpack_from("<III", image, o + 8)
-            return va + rsize, va + vsize
-        o += 40
-    raise SystemExit("retail image has no .data section")
-
-
-MIRROR_LO, MIRROR_HI = retail_bss_range()
-MIRROR_BASE = MIRROR_LO & ~0x7F      # keeps every variable's alignment (up to 512, the image's section alignment) as in retail
-initialized = initialized_externals(glob.glob(os.path.join(BUILD, "obj", "*.obj")) + glob.glob(os.path.join(BUILD, "xobj", "*.obj")))
-mirror = {}        # name -> retail rva
-mirror_skipped = []
 for rva in sorted(set(names) | set(spec_names)):
-    if not MIRROR_LO <= rva < MIRROR_HI:
+    if not (in_r(rva) or in_d(rva)):
         continue
-    for n in ([spec_names[rva]] if rva in spec_names else []) + names.get(rva, []):
-        if is_function_name(n) is True or n in mirror:
+    for n in candidates(rva):
+        if n in data_names or is_function_name(n) is True:
             continue
-        if n in library_names:
-            # the installed XDK's own variable: its size and meaning belong to this XDK's library, not to the retail one
-            continue
-        if n in initialized:
-            mirror_skipped.append("%s: retail keeps it in zero-initialised data at 0x%06x, but a unit defines it with content; left to the unit" % (n, rva))
-            continue
-        mirror[n] = rva
+        u = units.get(n)
+        if u is None:
+            if n in library_names and n not in undefined_set:
+                continue   # the installed XDK's own data: its size and meaning belong to this XDK, not the retail one
+            data_names[n] = rva
+        elif u["comdat"]:
+            continue       # constants and tables the compiler emits per unit; the linker keeps one of its own
+        elif u["bss"] or same_contents(u, rva):
+            data_names[n] = rva
+            externalize.add(n)
+        else:
+            kept.setdefault(rva, n)
+            notes.append("%s: the unit's definition differs from the retail bytes at 0x%06x; the unit's is used" % (n, rva))
 
+# File-static variables: other units read them at their retail address (through a struct laid over them, or under an
+# extern name of their own), so a static whose unit annotates its address moves there too, under a name of its own.
+# The compiler reaches statics from one another's addresses; that stays right because the retail image has the same
+# statics at the same distances (the units are written to compile to the retail objects).
+static_moves = []   # (object path, symbol index, new name)
+static_kept = 0
+static_sections = {}   # (object, section) -> [(index, name, rva, offset, bss, data, relocs)]
+for path, index, name, bss, size, data, rel, section, offset in scan_statics(objects):
+    stem = os.path.basename(path)[:-4]
+    rva = unit_names.get(stem, {}).get(name)
+    if rva is None and name in undefined_set:
+        # no annotation in its own unit, but other units refer to it by this name and nothing defines that name:
+        # it is this static they mean (in the retail image, the variable at the name's address)
+        rva = name_to_rva.get(name)
+    if rva is not None and (in_r(rva) or in_d(rva)):
+        static_sections.setdefault((path, section), []).append((index, name, rva, offset, bss, data, rel))
+for (path, section), members in sorted(static_sections.items()):
+    stem = os.path.basename(path)[:-4]
+    # Only when the unit lays these statics out as the retail image does (one base for all of them): otherwise a
+    # static the compiler reaches from another's address would be looked for at the wrong distance.
+    bases = {rva - offset for _, _, rva, offset, _, _, _ in members}
+    same = all(bss or same_contents({"data": data, "relocs": rel}, rva) for _, _, rva, _, bss, data, rel in members)
+    if len(bases) != 1 or not same:
+        static_kept += len(members)
+        notes.append("statics of %s (%s): %s; left in the unit" % (stem, ", ".join(m[1] for m in members[:4]) + (" ..." if len(members) > 4 else ""),
+                                                             "laid out differently from the retail image" if len(bases) != 1 else "contents differ from the retail bytes"))
+        continue
+    for index, name, rva, offset, bss, data, rel in members:
+        new_name = "x360s@%s@%s@%d" % (stem, name, index)
+        static_moves.append((path, index, new_name))
+        data_names[new_name] = rva
+
+# ---- what the link leaves undefined ----------------------------------------------------------------------------
+obj_relocs = relocs_to(objects, undefined_set)
+stubs = {}          # function name -> why
+zero_unknown = []   # data names with no usable retail address
+tls = []
+same_datum = {}
 cxx_data = {}
-for sym in defined:
+for sym in linkable:
     if sym.startswith("?") and not sym.startswith("??") and "@@3" in sym:
         cxx_data.setdefault(sym[1:].split("@")[0], []).append(sym)
-same_datum = {}
 joined = []      # (size, [(name, offset)]) from joined-symbols.txt, for blocks the link wants
 joined_names = set()
 for line in open(os.path.join(ROOT, "joined-symbols.txt"), encoding="utf-8"):
@@ -385,179 +319,195 @@ for line in open(os.path.join(ROOT, "joined-symbols.txt"), encoding="utf-8"):
         if any(n in undefined_set for n, _ in members):
             joined.append((int(f[0], 0), members))
             joined_names.update(n for n, _ in members)
-tls = []
+
+
+def retail_address(name):
+    rva = name_to_rva.get(name)
+    if rva is None and name.startswith("?") and "@@3" in name:
+        rva = name_to_rva.get(name[1:].split("@")[0])   # a C++ global the metadata records under its plain name
+    return rva
+
+
+def want_data(name):
+    """Make a data name available: in the copy when it has an address there, else as zeroed storage."""
+    if name in data_names or name in linkable or name in zero_unknown or name in joined_names:
+        return
+    rva = retail_address(name)
+    if rva is not None and (in_r(rva) or in_d(rva)):
+        data_names[name] = rva
+    else:
+        zero_unknown.append(name)
+        if rva is not None:
+            notes.append("%s: retail address 0x%06x is outside the copied data; given zeroed storage" % (name, rva))
+
+
 for name in undefined:
-    if name in joined_names:
+    if name in joined_names or name in data_names:
         continue
     if 0x0F in obj_relocs.get(name, ()):   # SECREL16: a __declspec(thread) variable
         tls.append(name)
         continue
-    if name in aliases and (aliases[name] in defined or aliases[name] in undefined_set or retail_address(aliases[name]) is not None):
-        continue
+    if name in aliases:
+        t = aliases[name]
+        if t in linkable or t in undefined_set or retail_address(t) is not None:
+            continue
     rva = retail_address(name)
-    if rva is None and name.startswith("?") and "@@3" in name:
-        # a C++ global whose address the metadata records under its plain name
-        rva = retail_address(name[1:].split("@")[0])
-    if rva is None and not name.startswith("?") and len(cxx_data.get(name, ())) == 1:
-        # a C name for a datum the source defines once as a C++ global: one object, two names (as upstream's stubgen)
-        same_datum[name] = cxx_data[name][0]
-        continue
     func = is_function_name(name)
     if func is None:
-        if rva is not None:
-            func = in_text(rva)
-        else:
-            func = coff.REL24 in obj_relocs.get(name, ())
-    if not func and name in mirror:
-        continue
-    if not func and rva is not None and MIRROR_LO <= rva < MIRROR_HI and name not in initialized and name not in library_names:
-        mirror[name] = rva
-        continue
-    if not func and rva is not None and name not in spec_datums:
-        # One retail datum, two names: the source defines it under another name at the same retail address (a class
-        # static and a C global, say). In the retail image they are one variable, so they must be one here too.
-        # Only for storage that is zero in the retail image (variables). A name over initialised retail data is
-        # usually a wider view of constants; that keeps its own copy of the retail bytes (reported in notes.txt).
-        twin = next((n for n in names.get(rva, ()) if n != name and n in linkable and is_function_name(n) is not True), None)
-        if twin is not None:
-            if not any(image[rva:rva + gap_size(rva)]):
-                same_datum[name] = twin
-                continue
-            notes.append("%s: same retail address as %s, kept as a separate copy of initialised retail data" % (name, twin))
+        func = in_text(rva) if rva is not None else coff.REL24 in obj_relocs.get(name, ())
     if func:
         stubs.setdefault(name, "undefined in source")
-    elif rva is None:
-        zero_unknown.append(name)
+    elif rva is None and not name.startswith("?") and len(cxx_data.get(name, ())) == 1:
+        same_datum[name] = cxx_data[name][0]   # a C name for a datum the source defines once as a C++ global
     else:
-        schedule_name(name, rva)
+        want_data(name)
 
-for target in set(aliases.values()):
-    if target not in defined and target not in scheduled and any(a in undefined_set for a, t in aliases.items() if t == target):
-        rva = retail_address(target)
-        if rva is not None:
-            schedule_name(target, rva)
-        elif target not in zero_unknown:
-            zero_unknown.append(target)
+for a, t in aliases.items():
+    if a in undefined_set and t not in linkable and is_function_name(t) is not True and not (retail_address(t) is not None and in_text(retail_address(t))):
+        want_data(t)
 
-# ---- emit -----------------------------------------------------------------------------------------------------
-obj = coff.Coff()
-data = bytearray()
-data_relocs = []
-bss_size = 0
-bss_syms = []
-manifest = []
-checks = []   # (kind, symbol, offset, target symbol, displacement) or (bytes, symbol, offset, hex)
+# ---- the copy's pointers ---------------------------------------------------------------------------------------
+relocs = {}        # rva -> (symbol, displacement)
+plain = set()      # rvas of words a spec declares to be plain numbers
+zeroed = []        # rvas of bytes a spec zeroes
+static_targets = 0
 
 
-def place(buf_len, rva, align=16):
-    pad = (-buf_len) % align
-    pad += (rva - (buf_len + pad)) % align if rva is not None else 0
-    return pad
+def function_symbol(rva, where):
+    global static_targets
+    cands = [n for n in candidates(rva) if is_function_name(n) is not False]
+    for n in cands:
+        if n in linkable:
+            return n
+    if cands:
+        n = cands[0]
+        stubs.setdefault(n, "pointed to by the retail data at %s" % where)
+        return n
+    n = "retail_fn_%06x" % rva
+    stubs.setdefault(n, "unnamed retail function, pointed to by the retail data at %s" % where)
+    return n
 
 
-i = 0
-while i < len(order):   # resolve() may schedule more
-    d = order[i]
-    i += 1
-    layout = d.layout or [("a", None)] * (d.size // 4) + [("b", None)] * (d.size % 4)
-    raw = bytes(image[d.rva:d.rva + d.size]).ljust(d.size, b"\0")
-    body = bytearray()
-    rel = []
-    off = 0
+for sym, rva, layout in spec_datums:
+    if not (in_r(rva) or in_d(rva)):
+        continue
+    off = rva
     for kind, target in layout:
         w = WIDTH[kind]
-        chunk = raw[off:off + w]
         if kind == "z":
-            chunk = b"\0"
-        elif kind in ("p", "t", "a") and len(chunk) == 4:
-            word = struct.unpack(">I", chunk)[0]
-            r = (target, 0) if target else (resolve(word, "%s+0x%x" % (d.sym, off)) if (kind != "a" or in_image(word)) else None)
-            if target and target not in defined and target not in scheduled:
-                stubs.setdefault(target, "named by a fill spec slot of %s" % d.sym)
-            if r is not None and r[0] == "":
-                chunk = bytes(4)
-            elif r is not None:
-                chunk = struct.pack(">I", r[1] & 0xFFFFFFFF)
-                rel.append((off, r[0], r[1]))
-            elif kind in ("p", "t") and word != 0:
-                notes.append("%s+0x%x: 0x%08x kept as a plain word (not an image address)" % (d.sym, off, word))
-        body += chunk
+            zeroed.append(off)
+        elif kind == "t" and target:
+            if target not in linkable and target not in data_names:
+                trva = retail_address(target)
+                if is_function_name(target) is True or (trva is not None and in_text(trva)) or trva is None:
+                    stubs.setdefault(target, "named by a fill spec slot of %s" % sym)
+                else:
+                    want_data(target)
+            relocs[off] = (target, 0)
+        elif kind in ("w", "q", "h", "b"):
+            plain.update(range(off & ~3, off + w, 4))
         off += w
-    d.body, d.rel = body, rel
 
-for d in order:
-    if not any(d.body) and not d.rel:
-        pad = place(bss_size, d.rva)
-        bss_size += pad
-        bss_syms.append((d, bss_size))
-        bss_size += d.size
-        manifest.append(("zero", d.sym, "0x%06x" % d.rva, d.size, d.origin))
-        continue
-    data += bytes(place(len(data), d.rva))
-    d.offset = len(data)
-    for off, sym, disp in d.rel:
-        data_relocs.append((d.offset + off, sym))
-        checks.append(("ptr", d.sym, off, sym, disp))
-    checks.append(("bytes", d.sym, 0, bytes(d.body).hex(), ",".join(str(off) for off, _, _ in d.rel)))
-    data += d.body
-    manifest.append(("data", d.sym, "0x%06x" % d.rva, d.size, "%s, %d pointers" % (d.origin, len(d.rel))))
+# Every function start the metadata or the retail image knows: named functions (annotations, retail-names.tsv, specs)
+# and the entries of the retail function table (.pdata; leaf functions have none).
+for rva in list(names) + list(spec_names):
+    if in_text(rva):
+        function_starts.add(rva)
+pva, psize = SECTIONS[".pdata"][0], SECTIONS[".pdata"][1]
+for o in range(pva, pva + psize - 7, 8):
+    begin = be32(o) - BASE
+    if in_text(begin):
+        function_starts.add(begin)
+unknown_code = 0   # words that point into retail code but not at a known function start (switch tables; left as they are)
+for lo, hi in ((R0, R1), (D0, DI)):
+    for off in range((lo + 3) & ~3, hi - 3, 4):
+        if off in relocs or off in plain:
+            continue
+        t = be32(off) - BASE
+        if t in kept:
+            relocs[off] = (kept[t], 0)
+        elif in_text(t) and t in function_starts:
+            relocs[off] = (function_symbol(t, "0x%06x" % off), 0)
+        elif in_text(t) and t % 4 == 0:
+            unknown_code += 1
 
-sec_data = obj.section(".data", coff.DATA_FLAGS, bytes(data), align=16)
-for d in order:
-    if hasattr(d, "offset"):
-        obj.define(d.sym, sec_data, d.offset)
-        for a in d.aliases:
-            obj.define(a, sec_data, d.offset)
-for d in pool_members:
-    at = pool_datum.offset + d.rva - pool_datum.rva
-    obj.define(d.sym, sec_data, at)
-    for a in d.aliases:
-        obj.define(a, sec_data, at)
-    manifest.append(("pool-name", d.sym, "0x%06x" % d.rva, d.size, "inside " + pool_datum.sym))
-    checks.append(("at", d.sym, 0, pool_datum.sym, d.rva - pool_datum.rva))
-for off, sym in data_relocs:
-    sec_data.reloc(off, sym, coff.ADDR32)
+# ---- emit ------------------------------------------------------------------------------------------------------
+pads = {"rdata": 0, "data": 0, "text": 0}
+pads_path = os.path.join(out_dir, "pads.txt")
+if os.path.isfile(pads_path):
+    for line in open(pads_path):
+        f = line.split()
+        if len(f) == 2 and f[0] in pads:
+            pads[f[0]] = int(f[1], 0)
 
+obj = coff.Coff()
+manifest = []
+checks = []
+
+for z in zeroed:
+    image[z] = 0
+
+
+def region(section_name, flags, lo, hi, content_hi, lead, anchor):
+    body = bytearray(lead) + bytearray(image[lo:content_hi]) + bytearray(hi - content_hi)
+    rel = []
+    for off in sorted(o for o in relocs if lo <= o < content_hi):
+        sym, disp = relocs[off]
+        struct.pack_into(">I", body, lead + off - lo, disp & 0xFFFFFFFF)
+        rel.append((lead + off - lo, sym))
+        checks.append(("ptr", anchor, off - lo, sym, disp))
+    sec = obj.section(section_name, flags, bytes(body), align=16)
+    obj.define(anchor, sec, lead)
+    for n, rva in data_names.items():
+        if lo <= rva < hi:
+            obj.define(n, sec, lead + rva - lo)
+            checks.append(("at", n, 0, anchor, rva - lo))
+            manifest.append(("retail", n, "0x%06x" % rva, 0, "replaces the unit's definition" if n in externalize else "not defined by a unit"))
+    for off, sym in rel:
+        sec.reloc(off, sym, coff.ADDR32)
+    return len(rel)
+
+
+n_r = region(".rdata", coff.RDATA_FLAGS, R0, R1, R1, pads["rdata"], "x360_retail_rdata")
+n_d = region(".data", coff.DATA_FLAGS, D0, D1, DI, pads["data"], "x360_retail_data")
+with open(os.path.join(out_dir, "anchors.txt"), "w", newline="\n") as f:
+    f.write("x360_retail_rdata %08x\nx360_retail_data %08x\n" % (BASE + R0, BASE + D0))
+for rva, n in sorted(kept.items()):
+    manifest.append(("kept", n, "0x%06x" % rva, 0, "the unit's own definition; contents differ from the retail image"))
+
+bss_size = 0
+bss_syms = []
 for name in zero_unknown:
-    pad = (-bss_size) % 16
-    bss_size += pad
-    bss_syms.append((Datum(name, None, None, 0x1000, "no retail address"), bss_size))
+    bss_size += (-bss_size) % 16
+    bss_syms.append((name, bss_size))
     bss_size += 0x1000
-    manifest.append(("zero-unknown", name, "-", 0x1000, "no retail address known: 4 KiB of zeros"))
-joined_at = []
+    manifest.append(("zero-unknown", name, "-", 0x1000, "no retail address in the copied data: 4 KiB of zeros"))
 for size, members in joined:
     bss_size += (-bss_size) % 16
     for n, off in members:
-        if n not in defined:
-            joined_at.append((n, bss_size + off))
+        if n not in linkable:
+            bss_syms.append((n, bss_size + off))
             manifest.append(("joined", n, "-", size, "zeroed block shared with " + ", ".join(m for m, _ in members if m != n)))
     bss_size += size
 sec_bss = obj.section(".bss", coff.BSS_FLAGS, b"", size=bss_size, align=16)
-for n, off in joined_at:
+for n, off in bss_syms:
     obj.define(n, sec_bss, off)
-for d, off in bss_syms:
-    obj.define(d.sym, sec_bss, off)
-    for a in d.aliases:
-        obj.define(a, sec_bss, off)
-
-sec_mirror = obj.section(".bss$r", coff.BSS_FLAGS, b"", size=MIRROR_HI - MIRROR_BASE, align=128)
-for n, rva in sorted(mirror.items(), key=lambda x: (x[1], x[0])):
-    if n in scheduled or n in zero_unknown:
-        continue
-    obj.define(n, sec_mirror, rva - MIRROR_BASE)
-    manifest.append(("mirror", n, "0x%06x" % rva, 0, "replaces a unit's own storage" if n in defined else "not defined by any unit"))
-notes.extend(mirror_skipped)
-with open(os.path.join(out_dir, "mirror-names.txt"), "w", encoding="latin-1", newline="\n") as f:
-    f.write("".join(n + "\n" for n in sorted(mirror) if n not in scheduled and n not in zero_unknown))
 
 # Function stubs: r3 = the function's name, then x360_stub_called (tools/x360_runtime.c), which reports it and stops.
+# The padding that moves .data onto its retail address is in front of them.
 strings = bytearray()
-code = bytearray()
+code = bytearray(pads["text"])
 sec_text = obj.section(".text", coff.TEXT_FLAGS, b"", align=4)
-sec_str = obj.section(".rdata", coff.RDATA_FLAGS, b"", align=4)
+sec_str = obj.section(".urdat", coff.RDATA_FLAGS, b"", align=4)   # linked behind the retail copy, like the units' own read-only data
 obj.define("x360_stub_names", sec_str, 0, external=False)
+thunk_names = set()
+if os.path.isfile(os.path.join(ROOT, "thunks.txt")):
+    for line in open(os.path.join(ROOT, "thunks.txt"), encoding="utf-8"):
+        line = line.split("#")[0].strip()
+        if "=" in line:
+            thunk_names.add(line.split("=", 1)[0].strip())
 for name in sorted(stubs):
-    if name in scheduled or name in defined:
+    if name in linkable or name in data_names or name in thunk_names:
         continue
     at = len(code)
     soff = len(strings)
@@ -568,22 +518,39 @@ for name in sorted(stubs):
     sec_text.reloc_lo(at + 4, "x360_stub_names")
     sec_text.reloc(at + 8, "x360_stub_called", coff.REL24)
     obj.define(name, sec_text, at, function=True)
-    manifest.append(("stub", name, "0x%06x" % retail_address(name) if retail_address(name) is not None else "-", 12, stubs[name]))
+    rva = retail_address(name)
+    manifest.append(("stub", name, "0x%06x" % rva if rva is not None else "-", 12, stubs[name]))
+# thunks.txt: names the installed XDK defines with another meaning than the game's; a branch to the right function.
+thunk_path = os.path.join(ROOT, "thunks.txt")
+if os.path.isfile(thunk_path):
+    for line in open(thunk_path, encoding="utf-8"):
+        line = line.split("#")[0].strip()
+        if "=" not in line:
+            continue
+        name, target = (x.strip() for x in line.split("=", 1))
+        if name in obj.index and obj.symbols[obj.index[name]][2] != 0:
+            raise SystemExit("thunks.txt: %s is already generated" % name)
+        at = len(code)
+        code += struct.pack(">I", 0x48000000 | ((0 - at) & 0x03FFFFFC))
+        sec_text.reloc(at, target, coff.REL24)
+        obj.define(name, sec_text, at, function=True)
+        manifest.append(("thunk", name, "-", 4, "-> " + target))
 sec_text.data, sec_text.size = bytes(code), len(code)
 sec_str.data, sec_str.size = bytes(strings), len(strings)
 
 for a, t in sorted(aliases.items()):
-    if a in undefined_set and a not in scheduled and (t in defined or t in scheduled or t in zero_unknown):
+    if a in undefined_set and a not in data_names and (t in linkable or t in data_names or t in zero_unknown):
         obj.directive("/alternatename:%s=%s" % (a, t))
         manifest.append(("alias", a, "-", 0, "= " + t))
 
 # Thread-local variables: 4 bytes each in the TLS template (both are a long or a pointer), retail value if known.
 if tls:
+    tls_va, tls_size = SECTIONS[".tls"][0], SECTIONS[".tls"][1]
     template = bytearray()
     sec_tls = obj.section(".tls$", coff.DATA_FLAGS, b"", align=4)
     for name in tls:
         rva = retail_address(name)
-        inside = rva is not None and 0x11DF600 <= rva < 0x11DF600 + 0x2E9
+        inside = rva is not None and tls_va <= rva < tls_va + tls_size
         obj.define(name, sec_tls, len(template))
         template += bytes(image[rva:rva + 4]) if inside else bytes(4)
         manifest.append(("tls", name, "0x%06x" % rva if rva is not None else "-", 4, "retail value" if inside else "zero"))
@@ -594,6 +561,10 @@ for a, t in sorted(same_datum.items()):
     manifest.append(("alias", a, "-", 0, "= " + t))
 
 obj.write(os.path.join(out_dir, "fill.obj"))
+with open(os.path.join(out_dir, "statics.tsv"), "w", encoding="latin-1", newline="\n") as f:
+    f.write("".join("%s\t%d\t%s\n" % m for m in static_moves))
+with open(os.path.join(out_dir, "externalize.txt"), "w", encoding="latin-1", newline="\n") as f:
+    f.write("".join(n + "\n" for n in sorted(externalize)))
 with open(os.path.join(out_dir, "manifest.tsv"), "w", encoding="latin-1") as f:
     f.write("kind\tsymbol\tretail_rva\tsize\tnote\n")
     for row in manifest:
@@ -602,10 +573,13 @@ with open(os.path.join(out_dir, "checks.tsv"), "w", encoding="latin-1") as f:
     for row in checks:
         f.write("\t".join(str(x) for x in row) + "\n")
 with open(os.path.join(out_dir, "notes.txt"), "w", encoding="latin-1") as f:
-    f.write("\n".join(notes + dropped) + ("\n" if notes or dropped else ""))
+    f.write("\n".join(notes) + ("\n" if notes else ""))
 
 kinds = {}
 for row in manifest:
     kinds[row[0]] = kinds.get(row[0], 0) + 1
 print("undefined in: %d   generated: %s" % (len(undefined), ", ".join("%s %d" % kv for kv in sorted(kinds.items()))))
-print("data %d bytes, zero %d bytes, %d pointer relocations, %d notes, %d dropped pointers" % (len(data), bss_size, len(data_relocs), len(notes), len(dropped)))
+print("retail data copy: .rdata 0x%06x..0x%06x (%d code pointers), .data 0x%06x..0x%06x (%d code pointers); "
+      "%d names, %d unit definitions replaced, %d kept; %d words into code that are not function starts; %d notes"
+      % (R0, R1, n_r, D0, D1, n_d, len(data_names), len(externalize), len(kept), unknown_code, len(notes)))
+print("file statics moved to their retail address: %d (%d left in their unit: laid out or filled differently)" % (len(static_moves), static_kept))

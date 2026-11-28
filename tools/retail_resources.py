@@ -26,7 +26,9 @@ def main():
             raise SystemExit("retail image too short for resource " + name)
         path = os.path.join(sys.argv[2], name + ".bin").replace("\\", "/")
         open(path, "wb").write(data)
-        print("%s=%s" % (name, path))
+        # "01" is working memory: the game clears and fills it (cache_file_reset_security_globals), so it has to be
+        # writable. Found in Xenia: the start-up stopped at the first write to it. "00" is kept writable with it.
+        print("%s=%s%s" % (name, path, ",RW" if name in ("00", "01") else ""))
 
 
 if __name__ == "__main__":

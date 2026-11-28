@@ -1,0 +1,11 @@
+# Functions the game calls that the installed XDK provides under another name, where the XDK ALSO defines the game's
+# name with a different meaning (so an alias cannot be used: aliases only apply to names nothing defines).
+# fill.obj defines <name> as a branch to <target>; being first in the link it replaces the library's definition.
+#   name=target
+
+# The game was built with an XDK whose XHashMemoryBegin/Update/End are plain SHA-1 on a caller-owned state. The
+# installed XDK calls those ...SHA1Deprecated; its XHashMemoryUpdate/End take a context handle from a list instead.
+# Found in Xenia: the game's first XHashMemoryUpdate walked that (empty, uninitialised) list forever.
+XHashMemoryBegin=XHashMemoryBeginSHA1Deprecated
+XHashMemoryUpdate=XHashMemoryUpdateSHA1Deprecated
+XHashMemoryEnd=XHashMemoryEndSHA1Deprecated

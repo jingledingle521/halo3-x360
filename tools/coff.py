@@ -98,7 +98,8 @@ class Coff:
             if raw:
                 pos += len(s.data)
             rel = pos if s.relocs else 0
-            pos += 10 * len(s.relocs)
+            # more than 0xFFFF relocations: IMAGE_SCN_LNK_NRELOC_OVFL, the real count in an extra first entry
+            pos += 10 * (len(s.relocs) + (1 if len(s.relocs) >= 0xFFFF else 0))
             layout.append((raw, rel))
         symtab = pos
         out = bytearray(struct.pack("<HHIIIHH", MACHINE_PPCBE, len(self.sections), 0, symtab, len(self.symbols), 0, 0x0180))
@@ -111,12 +112,14 @@ class Coff:
                 raw = ("/%d" % off).encode()
             section_names.append(raw.ljust(8, b"\0"))
         for s, (raw, rel), nm in zip(self.sections, layout, section_names):
-            if len(s.relocs) > 0xFFFF:
-                raise ValueError("too many relocations in " + s.name)
-            out += nm + struct.pack("<IIIIIIHHI", 0, 0, s.size, raw, rel, 0, len(s.relocs), 0, s.flags)
+            many = len(s.relocs) >= 0xFFFF
+            out += nm + struct.pack("<IIIIIIHHI", 0, 0, s.size, raw, rel, 0, 0xFFFF if many else len(s.relocs), 0,
+                                    s.flags | (0x01000000 if many else 0))
         for s, (raw, rel) in zip(self.sections, layout):
             if raw:
                 out += s.data
+            if len(s.relocs) >= 0xFFFF:
+                out += struct.pack("<IIH", len(s.relocs) + 1, 0, 0)
             for offset, symbol, kind, value in s.relocs:
                 out += struct.pack("<IIH", offset, value if symbol is None else self.index[symbol], kind)
         assert len(out) == symtab

@@ -114,12 +114,17 @@
   },
   {
     "unit": "port/sdk/online/lan.c",
-    "why": "C99 compound literals; the file is compiled as C++03 here.",
+    "why": "C99 compound literals; the file is compiled as C++03 here. Also: 16 sockets x 64 queued datagrams x 1264 bytes is 1.3 MB of receive queues; the console has only a few megabytes outside the game's fixed 444 MB block (found on hardware: the rasterizer could not allocate a 164 KB vertex buffer). 16 queued datagrams per socket.",
     "edits": [
       {
         "regex": "[(]port_lan_address[)]\\s*[{]\\s*([^{};\\n]*?)\\s*[}]",
         "count": 5,
         "replace": "x360_make<port_lan_address>(\\1)"
+      },
+      {
+        "find": "#define LAN_INBOX_SLOTS 64",
+        "count": 1,
+        "replace": "#define LAN_INBOX_SLOTS 16"
       }
     ]
   },

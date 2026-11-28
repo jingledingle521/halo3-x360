@@ -27,7 +27,7 @@ SDK_LIBS="$(grep -v '^#' "$ROOT/libs.txt" | tr '\n' ' ')"
 for l in libcmt.lib libcpmt.lib oldnames.lib; do echo "$TP/lib/xbox/$l" >> link/all-libs.txt; done
 for l in $SDK_LIBS; do echo "$XDK/lib/xbox/$l" >> link/all-libs.txt; done
 LIBS="libcmt.lib libcpmt.lib oldnames.lib $SDK_LIBS"
-COMMON=(/NOLOGO /MACHINE:PPCBE /SUBSYSTEM:XBOX /OPT:REF /XEX:NO "/LIBPATH:$TP/lib/xbox" "/LIBPATH:$XDK/lib/xbox")
+COMMON=(/NOLOGO /MACHINE:PPCBE /SUBSYSTEM:XBOX /OPT:REF /OPT:ICF /XEX:NO "/LIBPATH:$TP/lib/xbox" "/LIBPATH:$XDK/lib/xbox")
 
 "$TP/bin/win32/cl.exe" /nologo /c /O1 /TC /D_XBOX /DNDEBUG /I "$TP/include/xbox" /I "$XDK/include/xbox" \
   "/Fo$L/x360_runtime.obj" "$ROOT/tools/x360_runtime.c" > link/runtime.log 2>&1 || { cat link/runtime.log; exit 1; }
@@ -37,18 +37,27 @@ echo "== 1. trial link"
   @link/objs.rsp link/x360_runtime.obj $LIBS > link/trial.log 2>&1 || true
 echo "   $(grep -E 'LNK2019|LNK2001' link/trial.log | grep -oE 'unresolved external symbol ("[^"]*" \(\S+\)|\S+)' | sort -u | wc -l) undefined symbols"
 
-echo "== 2. generate"
-$PY "$ROOT/tools/gen.py" "$L/trial.log" "$L/halo3.map" "$L/gen"
-
-# the units' own copies of the variables the retail-data mirror provides are taken out (tools/objtrim.py)
-$PY "$ROOT/tools/objtrim.py" "$L/gen/mirror-names.txt" "$L/tobj" "$L/objs2.rsp" @link/objs.rsp
-
-echo "== 3. final link"
-"$TP/bin/win32/link.exe" "${COMMON[@]}" /FORCE:MULTIPLE "/MAP:$L/pass2.map" "/OUT:$L/pass2.exe" \
-  link/gen/fill.obj @link/objs2.rsp link/x360_runtime.obj $LIBS > link/pass2.log 2>&1 || { grep -E "error" link/pass2.log | head -20; exit 1; }
-if grep -qE "LNK2019|LNK2001" link/pass2.log; then echo "   still undefined:"; grep -E "LNK2019|LNK2001" link/pass2.log | head -20; exit 1; fi
-# fill.obj is first on purpose: its definitions of the retail image's variables replace the units' own (tools/gen.py)
-echo "   0 undefined, $(grep -c LNK4006 link/pass2.log) duplicate definitions (first one kept; $(grep -c '^mirror' link/gen/manifest.tsv) are the retail data mirror)"
+echo "== 2. generate, 3. final link"
+# fill.obj carries the retail image's data and has to land on the retail addresses. It is first on the command line
+# so that its .rdata and .data contributions are the first of their sections; tools/pads.py checks where they landed
+# and corrects the padding (kept in link/gen/pads.txt, so normally the first link is already right).
+# the libraries' read-only data goes behind the retail copy as well (patched copies in link/libs, found first)
+$PY "$ROOT/tools/objtrim.py" --libraries "$L/libs" @link/all-libs.txt
+for attempt in 1 2 3 4 5 6; do
+  $PY "$ROOT/tools/gen.py" "$L/trial.log" "$L/halo3.map" "$L/gen"
+  # the units' own definitions of what the retail copy provides are taken out (tools/objtrim.py)
+  $PY "$ROOT/tools/objtrim.py" "$L/gen/externalize.txt" "$L/tobj" "$L/objs2.rsp" @link/objs.rsp
+  "$TP/bin/win32/link.exe" "/LIBPATH:$L/libs" "${COMMON[@]}" /FORCE:MULTIPLE /MERGE:.urdat=.data "/MAP:$L/pass2.map" "/OUT:$L/pass2.exe"     link/gen/fill.obj @link/objs2.rsp link/x360_runtime.obj $LIBS > link/pass2.log 2>&1 || { grep -E "error" link/pass2.log | head -20; exit 1; }
+  if grep -qE "LNK2019|LNK2001" link/pass2.log; then echo "   still undefined:"; grep -E "LNK2019|LNK2001" link/pass2.log | head -20; exit 1; fi
+  set +e
+  $PY "$ROOT/tools/pads.py" "$L/pass2.map" "$L/gen/anchors.txt" "$L/gen/pads.txt"
+  placed=$?
+  set -e
+  [ "$placed" = 0 ] && break
+  [ "$placed" = 2 ] || exit 1
+  [ "$attempt" = 6 ] && { echo "   the retail data copy did not settle on its addresses"; exit 1; }
+done
+echo "   0 undefined, $(grep -c LNK4006 link/pass2.log) duplicate definitions (first one kept)"
 
 echo "== 4. verify"
 $PY "$ROOT/tools/verify.py" "$L/pass2.exe" "$L/pass2.map" "$L/gen/checks.tsv"
