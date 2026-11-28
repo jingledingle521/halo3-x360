@@ -46,7 +46,10 @@ that is relinked, so it needs them too (item 6 below).
 9. **Undefined data** (`tools/gen.py`): 53 blocks of retail data with pointers re-aimed, 48 zeroed blocks, the
    retail constant pool with 63 names at their retail offsets, 2 thread-local variables, one block with two names
    (`joined-symbols.txt`), and two name-matching rules that resolved the four items with no retail address.
-10. **Packaging**: `imagexex` with title ID 4D5307E6.
+10. **System Link over UDP** (section H below): upstream's transport, a console host, a settings file.
+11. **Six game functions** (section C below): four XDK functions under the game's names, two written from the
+    retail code.
+12. **Packaging**: `imagexex` with title ID 4D5307E6.
 
 ## Left to do
 
@@ -59,15 +62,19 @@ Xenia on the PC, or a console with debug output. Everything below this line is f
 - Byte order elsewhere in the 19 replacement sources (two sites corrected; none other found by search).
 - Whether the software mixer keeps up on the console's CPU. Upstream wrote it for PCs.
 
-### C. Game functions that still need a body (about 21)
-`XTLGetLanguage`, `XShowMarketplaceUI_thunk`, `main_game_submit_live_request`, `pix_add_named_counter`,
-`rasterizer_set_packed_blend_state`, `rasterizer_device_prepare_thread_release`, `render_decorators`,
-`restricted_memory_copy_aligned_blocks`, `restricted_memory_copy_unaligned_blocks`,
-`sound_xaudio_waves_allocation_size`, `tag_resource_cache_module_get_section`,
-`tag_resource_cache_module_section_count`, `tag_resource_cache_next_readable_memory_range`, three
-`quick_sort_recursive` instances, two `c_network_session_parameter` setters, a `c_http_stored_buffer_downloader`
-assignment, and three `c_restricted_memory_callbacks` members. Where retail has the function, `tools/disasm.py` shows
-it.
+### C. Game functions that still need a body (13)
+`main_game_submit_live_request` (retail 0x59ff68: an XDK wrapper that tail-calls a system import with two arguments
+added; which import is not identified yet), `render_decorators` (its source body is behind a guard the compiler
+rejects), `restricted_memory_copy_aligned_blocks` and `restricted_memory_copy_unaligned_blocks` (0x5a18c0, 0x5a1c50),
+`tag_resource_cache_module_section_count`, `tag_resource_cache_module_get_section` and
+`tag_resource_cache_next_readable_memory_range` (0x6f3200 on: they walk the module's PE section table), three
+`quick_sort_recursive` instances (0x648cb0), two `c_network_session_parameter` setters (0x3b5bf0, 0x3ed118), and a
+`c_http_stored_buffer_downloader` assignment. `tools/disasm.py <address>` shows each.
+
+Done from this list: `XTLGetLanguage`, `XShowMarketplaceUI_thunk`, `pix_add_named_counter` and
+`sound_xaudio_waves_allocation_size` are XDK functions under the game's names (`aliases.txt`; the last one is to
+confirm); `rasterizer_set_packed_blend_state` and `rasterizer_device_prepare_thread_release` are in
+`src/x360_game.cpp`.
 
 ### D. Stubs that are correct as stubs (about 32)
 - 8 Havok hooks: retail folds them into a single trap; upstream's comments call them unreachable.
@@ -85,16 +92,29 @@ All are in RTTI records, pointing at type descriptors (unused without RTTI). Lis
 `xhv_host_capture_*` in `src/x360_host.cpp` report no device. Voice is receive-only until they are written.
 
 ### H. Multiplayer without Xbox Live (the goal)
-Upstream's System Link transport is `port/sdk/online`: `lan.c` (portable C, wire format documented as big-endian
-with explicit byte packing), `xnet.c` and `winsock_offline.cpp` (the XNet and Winsock functions the game calls,
-routed to `lan.c`), and one small host file per platform (`lan_windows.c`, `lan_linux.c`).
-- Needed: add those three sources to `upstream-sources.txt`, write the console's host file in `src/` (UDP through
-  the console's sockets, which on an RGH/JTAG console needs `XNetStartup` with security bypassed), and keep the XDK's
-  XNet from also defining the same functions.
-- Online play through the project's server is `live.c` (about 3,900 lines) plus `xlive_offline.cpp`; it needs HTTP
-  and TLS on the console.
-- **Open question:** whether game packets are byte-compatible between a little-endian PC build and the console.
-  The transport is; the game payload is written by the game's own bitstream code and has not been examined.
+**In the build, not run.** Upstream's System Link transport (`port/sdk/online`: `lan.c`, `xnet.c`,
+`winsock_offline.cpp`) is compiled as it is and defines the XNet and Winsock functions the game calls;
+`src/x360_lan.cpp` is its console host, and `src/x360_config.cpp` reads the settings upstream takes from the
+environment from `game:\halo3_x360.ini` (for example `HALO3_LAN_PEER=ip[:port],...` to reach PCs that are not on the
+same broadcast domain; `HALO3_LAN_PORT`, default 3074). The link confirms the game's `socket`, `sendto`,
+`XNetStartup`, `XNetQosLookup` and the rest resolve to upstream's transport.
+
+To confirm by running:
+- The system network entry points (`NetDll_*`) are declared by hand. Their convention (caller type 1 first) was read
+  from the XDK's own wrappers in xnet.lib; the argument types are the documented Winsock ones.
+- Plain UDP needs `XNetStartup` with security bypassed: a development kit or an RGH/JTAG console.
+- The console reports no netmask; the host says every peer is directly reachable.
+- Sessions. On the PC, upstream also replaces XSession / XUser / XLive (`xlive_offline.cpp`); here those are the
+  console's own. Whether a System Link session made by the console's XSession works with keys registered through
+  upstream's XNet is not known.
+- `XNetQosServiceLookup` and `XNetServerToInAddr` still come from the XDK (Xbox Live service lookups).
+
+Game packets: the game's bitstream stores bytes one at a time from the top of its accumulator, so bit-packed fields
+are the same on both. Where the game writes raw structures (121 call sites), upstream's PC code swaps them to the
+console's order first and the console branch writes memory as it is (for example `scenario_map_variant.cpp`). That
+is the design; not every one of the 121 sites has been read.
+
+Not in this build: upstream's online service (`live.c`, about 3,900 lines, plus HTTP and TLS). System Link only.
 
 ### I. XDK 6130 against this XDK
 The game inlines Direct3D state code from the SDK headers and was written against the 6130 device layout. With this

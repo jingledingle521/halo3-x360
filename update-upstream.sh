@@ -22,6 +22,8 @@ echo "== upstream changes to files this overlay depends on"
   echo port/sdk/audio/audio_host.h
   echo port/sdk/audio/port_audio.h
   echo port/sdk/xhv/xhv_host.h
+  echo port/sdk/online/lan_host.h
+  echo port/sdk/online/lan.h
   echo include/d3d9/device.h
   echo port/probe/fill
   echo metadata

@@ -25,7 +25,8 @@ No game files are in this repository. `retail/` (the owner's unpacked `default.x
 | `upstream-headers.txt` | Upstream headers copied into the include path at build time. |
 | `upstream-sources.txt` | Upstream `port/sdk` sources compiled for the console as they are. |
 | `joined-symbols.txt` | Blocks of storage that carry more than one name. |
-| `src/` | Code written for this build: the console host layer. |
+| `aliases.txt` | XDK functions the game source knows under another name. |
+| `src/` | Code written for this build: the console host layer, the LAN host, settings, two game functions. |
 | `shim/` | Headers written for this build. |
 | `libs.txt` | The XDK libraries the link uses. |
 | `tools/` | Link-step tools (Python) and the stub runtime. |

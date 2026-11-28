@@ -172,6 +172,12 @@ alias_path = os.path.join(REPO, "port/probe/fill/aliases.ld")
 for m in re.finditer(r'"([^"]+)"\s*=\s*"([^"]+)"\s*;', open(alias_path, encoding="latin-1").read()):
     aliases[m.group(1).replace("!", "@")] = m.group(2).replace("!", "@")
 
+# This build's own alternate names (aliases.txt), for functions the installed XDK provides under another name.
+for line in open(os.path.join(ROOT, "aliases.txt"), encoding="utf-8"):
+    line = line.split("#")[0].strip()
+    if "=" in line:
+        aliases[line.split("=", 1)[0].strip()] = line.split("=", 1)[1].strip()
+
 known = sorted(set(names) | set(spec_names) | {d.rva for d in spec_datums.values()} | owned)
 
 

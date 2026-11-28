@@ -1,0 +1,16 @@
+# Names the game source uses for functions the installed XDK's libraries provide under another name: name=target.
+# tools/gen.py makes the name an alternate name for the target when the link leaves the name undefined.
+# Each was identified by reading the retail code (tools/disasm.py); the address is the retail function's.
+
+# 0x59f080: reads XCONFIG user setting 9 (language) with ExGetXConfigSetting. xbox.h names the current one V3.
+XTLGetLanguage=XTLGetLanguageV3
+
+# 0x59ffa8: moves the content categories to the fifth argument and tail-calls the system's marketplace UI.
+XShowMarketplaceUI_thunk=XShowMarketplaceUI
+
+# 0x1925d8: a variadic function that only acts when a debug monitor is attached (KeDebugMonitorData): PIX's counter.
+pix_add_named_counter=PIXAddNamedCounter
+
+# 0x582760: tests the top bit of the allocation attributes and tail-calls one of two size functions (physical or
+# heap memory). Taken to be XMemSizeDefault from that shape and from upstream's name: to confirm.
+sound_xaudio_waves_allocation_size=XMemSizeDefault
