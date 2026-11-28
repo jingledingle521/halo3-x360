@@ -314,6 +314,11 @@ def resolve(word, where):
 
 obj_relocs = relocs_to(glob.glob(os.path.join(BUILD, "obj", "*.obj")) + glob.glob(os.path.join(BUILD, "xobj", "*.obj")), undefined_set)
 
+cxx_data = {}
+for sym in defined:
+    if sym.startswith("?") and not sym.startswith("??") and "@@3" in sym:
+        cxx_data.setdefault(sym[1:].split("@")[0], []).append(sym)
+same_datum = {}
 tls = []
 for name in undefined:
     if 0x0F in obj_relocs.get(name, ()):   # SECREL16: a __declspec(thread) variable
@@ -322,6 +327,13 @@ for name in undefined:
     if name in aliases and (aliases[name] in defined or aliases[name] in undefined_set or retail_address(aliases[name]) is not None):
         continue
     rva = retail_address(name)
+    if rva is None and name.startswith("?") and "@@3" in name:
+        # a C++ global whose address the metadata records under its plain name
+        rva = retail_address(name[1:].split("@")[0])
+    if rva is None and not name.startswith("?") and len(cxx_data.get(name, ())) == 1:
+        # a C name for a datum the source defines once as a C++ global: one object, two names (as upstream's stubgen)
+        same_datum[name] = cxx_data[name][0]
+        continue
     func = is_function_name(name)
     if func is None:
         if rva is not None:
@@ -472,6 +484,10 @@ if tls:
         template += bytes(image[rva:rva + 4]) if inside else bytes(4)
         manifest.append(("tls", name, "0x%06x" % rva if rva is not None else "-", 4, "retail value" if inside else "zero"))
     sec_tls.data, sec_tls.size = bytes(template), len(template)
+
+for a, t in sorted(same_datum.items()):
+    obj.directive("/alternatename:%s=%s" % (a, t))
+    manifest.append(("alias", a, "-", 0, "= " + t))
 
 obj.write(os.path.join(out_dir, "fill.obj"))
 with open(os.path.join(out_dir, "manifest.tsv"), "w", encoding="latin-1") as f:
