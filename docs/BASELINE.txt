@@ -1,11 +1,12 @@
 upstream 684c2ae
-units OK 1094
-units SKIP 2
-undefined 283
-generated data 61
+units OK 1090
+units SKIP 6
+undefined 208
+generated alias 1
+generated data 53
+generated joined 2
 generated pool-name 63
-generated stub 331
+generated stub 263
 generated tls 2
-generated zero 50
-generated zero-unknown 4
-dropped-pointers 212
+generated zero 48
+dropped-pointers 203

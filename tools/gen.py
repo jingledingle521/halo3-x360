@@ -319,8 +319,19 @@ for sym in defined:
     if sym.startswith("?") and not sym.startswith("??") and "@@3" in sym:
         cxx_data.setdefault(sym[1:].split("@")[0], []).append(sym)
 same_datum = {}
+joined = []      # (size, [(name, offset)]) from joined-symbols.txt, for blocks the link wants
+joined_names = set()
+for line in open(os.path.join(ROOT, "joined-symbols.txt"), encoding="utf-8"):
+    f = line.split("#")[0].split()
+    if len(f) >= 2:
+        members = [(m.split("@")[0], int(m.split("@")[1], 0)) for m in f[1:]]
+        if any(n in undefined_set for n, _ in members):
+            joined.append((int(f[0], 0), members))
+            joined_names.update(n for n, _ in members)
 tls = []
 for name in undefined:
+    if name in joined_names:
+        continue
     if 0x0F in obj_relocs.get(name, ()):   # SECREL16: a __declspec(thread) variable
         tls.append(name)
         continue
@@ -440,7 +451,17 @@ for name in zero_unknown:
     bss_syms.append((Datum(name, None, None, 0x1000, "no retail address"), bss_size))
     bss_size += 0x1000
     manifest.append(("zero-unknown", name, "-", 0x1000, "no retail address known: 4 KiB of zeros"))
+joined_at = []
+for size, members in joined:
+    bss_size += (-bss_size) % 16
+    for n, off in members:
+        if n not in defined:
+            joined_at.append((n, bss_size + off))
+            manifest.append(("joined", n, "-", size, "zeroed block shared with " + ", ".join(m for m, _ in members if m != n)))
+    bss_size += size
 sec_bss = obj.section(".bss", coff.BSS_FLAGS, b"", size=bss_size, align=16)
+for n, off in joined_at:
+    obj.define(n, sec_bss, off)
 for d, off in bss_syms:
     obj.define(d.sym, sec_bss, off)
     for a in d.aliases:

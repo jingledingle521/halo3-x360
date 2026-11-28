@@ -17,6 +17,11 @@ echo "== upstream changes to files this overlay depends on"
   grep -v '^#' "$ROOT/upstream-headers.txt"
   cut -d'|' -f1 "$ROOT/unit-flags.txt"
   grep -v '^#' "$ROOT/skip-units.txt"
+  grep -v '^#' "$ROOT/upstream-sources.txt" | cut -d'|' -f1
+  grep -v '^[#!]' "$ROOT/enabled-guards.txt" | cut -d'|' -f1
+  echo port/sdk/audio/audio_host.h
+  echo port/sdk/audio/port_audio.h
+  echo port/sdk/xhv/xhv_host.h
   echo include/d3d9/device.h
   echo port/probe/fill
   echo metadata

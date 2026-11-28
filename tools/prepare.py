@@ -12,6 +12,7 @@ change touched something the 360 build depends on.
 """
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -71,6 +72,13 @@ for entry in json.load(open(os.path.join(ROOT, "unit-edits.json"), encoding="utf
     if text is None:
         continue
     for edit in entry["edits"]:
+        if "regex" in edit:
+            found = len(re.findall(edit["regex"], text, re.M))
+            if found != edit["count"]:
+                problems.append("%s: /%s/ found %d times, expected %d" % (entry["unit"], edit["regex"], found, edit["count"]))
+                continue
+            text = re.sub(edit["regex"], edit["replace"], text, flags=re.M)
+            continue
         found = text.count(edit["find"])
         if found != edit["count"]:
             problems.append("%s: %r found %d times, expected %d" % (entry["unit"], edit["find"], found, edit["count"]))
@@ -95,6 +103,8 @@ for unit, text in texts.items():
 for unit in stale:
     os.remove(os.path.join(override, unit))
     # the object was built from the override: make the unit compile again from upstream
+    if not unit.startswith("tu/"):
+        continue
     name = unit[len("tu/"):].replace("/", "__")[:-len(".cpp")]
     for ext in (".obj", ".obj.recipe"):
         p = os.path.join(BUILD, "obj", name + ext)

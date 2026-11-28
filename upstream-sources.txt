@@ -1,4 +1,27 @@
 # Upstream port/ sources the Xbox 360 build compiles as they are: path|compiler flags.
 # They are written against the Xbox SDK headers; shim/x360_clang_compat.h supplies the clang built-ins they use.
-# The game heap (ROCKALL_FRONT_END / ROCKALL_BACK_END): retail linked a prebuilt library this XDK does not have.
-port/sdk/kernel/rockall.cpp|/TP /O2 /FIx360_clang_compat.h
+# port_abi.h is upstream's own force-include. Each group replaces library code the retail game linked statically.
+# The game heap (Rockall).
+port/sdk/kernel/rockall.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+# Bink 1 video and audio decoding.
+port/sdk/bink/bink_read.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/bink/bink_codec.c|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/bink/bink_fft.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/bink/bink_idct.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/bink/bink_xaudio.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/bink/bink_xaudio_voice.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/bink/bink_radcb.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/bink/bink_checksound.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/bink/bink_file.c|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/bink/bink_xmp.c|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+# XAudio 1: voices, submixes, effects and the XMA2 decoder, mixed in software.
+port/sdk/audio/xaudio_engine.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/audio/audio_output.c|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/audio/xma_decoder.c|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/audio/waves_bypass.c|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+# zlib (the d3dx9 image encoders and the game's own inflate/deflate).
+port/sdk/runtime/zlib_shim.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+# XHV voice engine and codec.
+port/sdk/xhv/xhv_engine.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h /DX360_KEYWORD_FINAL
+port/sdk/xhv/xhv_voice.c|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/xhv/xhv_codec.c|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h

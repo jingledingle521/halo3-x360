@@ -19,9 +19,13 @@ No game files are in this repository. `retail/` (the owner's unpacked `default.x
 | `upstream/` | summers-aaron/halo-3 (submodule). `tu/` is the game source the 360 build compiles. |
 | `build.sh`, `compile-unit.sh`, `link.sh` | The build: prepare, compile, link, verify, package. |
 | `update-upstream.sh` | Moves the submodule and reports what no longer fits. |
-| `unit-edits.json` | Text edits applied to copies of upstream units (three units). |
-| `unit-flags.txt`, `skip-units.txt` | Per-unit compiler flags; units the installed d3d9.lib replaces. |
+| `unit-edits.json` | Text edits applied to copies of upstream files, each with its reason and an expected match count. |
+| `enabled-guards.txt` | PC-only guards in the game source that this build switches on, and the ones it tried and rejected. |
+| `unit-flags.txt`, `skip-units.txt` | Per-unit compiler flags; units the installed XDK libraries replace. |
 | `upstream-headers.txt` | Upstream headers copied into the include path at build time. |
+| `upstream-sources.txt` | Upstream `port/sdk` sources compiled for the console as they are. |
+| `joined-symbols.txt` | Blocks of storage that carry more than one name. |
+| `src/` | Code written for this build: the console host layer. |
 | `shim/` | Headers written for this build. |
 | `libs.txt` | The XDK libraries the link uses. |
 | `tools/` | Link-step tools (Python) and the stub runtime. |

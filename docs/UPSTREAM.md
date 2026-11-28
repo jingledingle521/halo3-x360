@@ -28,9 +28,28 @@ To back out: `git submodule update upstream`.
 | `prepare: ... found N times, expected M` | Upstream changed text one of the three edits replaces. | Update that entry in `unit-edits.json`, or delete it if upstream's new text compiles as is. |
 | `prepare: ... no longer in upstream` | A unit or header the overlay names was renamed or removed. | Update `unit-edits.json`, `unit-flags.txt`, `skip-units.txt` or `upstream-headers.txt`. |
 | `compile: N failed` | New or changed game code uses a name the installed XDK spells differently from XDK 6130. | Add the name to `shim/x360_prelude.h` (and the unit to `unit-flags.txt`), or add an entry to `unit-edits.json`. Do not shim `rasterizer/rasterizer_video_mode_types.h` or `math/xenon_matrix_types.h`: that breaks 23 units. |
+| `prepare: ... is no longer defined inside a PC-only guard` | Upstream moved or unguarded a definition `enabled-guards.txt` names. | Delete that line; then run the guard fixpoint (below). |
+| `FAILED port/sdk/...` | An upstream replacement source uses a construct this compiler lacks, or a new host function. | Extend `shim/x360_clang_compat.h`, add an entry to `unit-edits.json`, or implement the function in `src/x360_host.cpp`. |
+| `generated zero-unknown` appears in the summary | Something new is undefined and has no retail address: it would be 4 KiB of zeros. | Usually a definition behind a further guard: run the guard fixpoint. |
 | `undefined` goes up in the summary | Upstream refers to something new that only the PC layer (`port/`) defines. | It gets a stub automatically; decide whether the 360 needs a real implementation ([CHANGES.md](CHANGES.md)). |
 | `undefined` goes down | Upstream decompiled more of the game. | Nothing: stubs and retail data for those names disappear by themselves. |
 | `verify` failures | The generator and the linked image disagree. | A bug in `tools/gen.py`; do not ship that build. |
+
+## The guard fixpoint
+
+After an upstream change adds definitions behind PC-only guards, or after any of the messages above about guards:
+
+```bash
+python -I tools/guarded.py --write    # add guards that hold something the link had to generate
+bash build.sh compile || python -I tools/reject_guards.py   # turn off the ones the compiler rejects
+bash build.sh
+```
+
+Repeat until `guarded.py --write` adds nothing and the compile is clean. Rejected guards stay in the file, marked
+with `!` and the compiler's error, so they are not tried again.
+
+Any new use of `__builtin_bswap32` in a replacement source fails to compile on purpose: upstream uses it to turn
+stream order into little-endian host order, which is wrong on the console. Each use needs its own decision.
 
 ## Why this stays mergeable
 

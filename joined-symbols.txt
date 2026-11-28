@@ -1,0 +1,7 @@
+# Blocks of zeroed storage that carry more than one name: size, then name@offset for each name.
+# For objects one piece of source defines and another refers to by an address inside it, which this compiler and
+# linker cannot express in source. tools/gen.py defines the block when any of its names is undefined in the link.
+#
+# Bink's sound track list (upstream port/sdk/bink/bink_read.cpp, retail 0x11db820): count, reserved, 32 tracks.
+# BinkSetSoundTrack writes the count two words before g_bink_sound_tracks.
+136 g_bink_sound_track_list@0 g_bink_sound_tracks@8

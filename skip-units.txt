@@ -1,3 +1,9 @@
-# Units not built for the 360: private internals of the XDK 6130 d3d9.lib; the installed d3d9.lib is linked instead.
+# Units not built for the 360: the installed XDK libraries are linked instead.
+# Private internals of the XDK 6130 d3d9.lib (they write its private device state).
 tu/d3d9/initialize.cpp
 tu/d3d9/query.cpp
+# Pieces of the 6130 d3dx9.lib image encoders (upstream leaves the same four out: port/build/sdk-replaced-units.txt).
+tu/d3dx9/deflate.cpp
+tu/d3dx9/jcinit.cpp
+tu/d3dx9/jcmarker.cpp
+tu/d3dx9/pngwutil.cpp

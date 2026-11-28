@@ -1,13 +1,141 @@
-// Force-included into upstream port/ sources that the Xbox 360 build compiles as they are: the few clang built-ins
-// they use, spelled for the XDK compiler.
+// Force-included into upstream port/ sources that the Xbox 360 build compiles as they are (upstream-sources.txt):
+// the clang built-ins and newer language keywords they use, spelled for the XDK compiler. Those sources are compiled
+// as C++ (/TP), also the .c ones, since this compiler's C is C89.
 #ifndef X360_CLANG_COMPAT_H
 #define X360_CLANG_COMPAT_H
 #include <ppcintrinsics.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+
+// ---- bit operations ----
 // Count of leading zero bits; undefined for 0, as the clang built-in is.
 #define __builtin_clz(x) ((int)_CountLeadingZeros((long)(x)))
 // Count of trailing zero bits, from the lowest set bit (x & -x); undefined for 0.
 #define __builtin_ctz(x) (31 - (int)_CountLeadingZeros((long)((unsigned long)(x) & (0UL - (unsigned long)(x)))))
+// __builtin_bswap32 is deliberately not provided: upstream uses it to turn stream order into little-endian host
+// order, which is wrong on this big-endian console. Each use gets an entry in unit-edits.json instead.
 #define __builtin_memcpy memcpy
 #define __builtin_memset memset
+#define __builtin_memmove memmove
+
+// ---- compiler-provided type names ----
+#define __SIZE_TYPE__ size_t
+#define PORT_DATA_HAVE_STDINT 1
+// The same types <stdint.h> uses here, so a header that repeats a typedef with these names agrees with it.
+#define __INT8_TYPE__ signed char
+#define __INT16_TYPE__ short
+#define __INT32_TYPE__ int
+#define __INT64_TYPE__ long long
+#define __UINT8_TYPE__ unsigned char
+#define __UINT16_TYPE__ unsigned short
+#define __UINT32_TYPE__ unsigned int
+#define __UINT64_TYPE__ unsigned long long
+#define __INTPTR_TYPE__ int
+#define __UINTPTR_TYPE__ unsigned int
+#define __PTRDIFF_TYPE__ int
+
+// ---- keywords ----
+// `final` is also an ordinary member name in one source, so it is only removed where upstream-sources.txt asks.
+#ifdef X360_KEYWORD_FINAL
+#define final
+#endif
+#define constexpr const
+// static_assert with or without a message (this compiler's own needs the message).
+#define X360_PASTE2(a, b) a##b
+#define X360_PASTE(a, b) X360_PASTE2(a, b)
+#define static_assert(condition, ...) typedef char X360_PASTE(x360_static_assert_, __LINE__)[(condition) ? 1 : -1]
+
+// ---- brace-initialized temporaries (`type{a, b}`), rewritten to these calls by unit-edits.json ----
+#ifdef __cplusplus
+template <class T, class A, class B> inline T x360_make(A a, B b)
+{
+    T value = {a, b};
+    return value;
+}
+template <class T, class A, class B, class C> inline T x360_make(A a, B b, C c)
+{
+    T value = {a, b, c};
+    return value;
+}
+#endif
+
+// ---- atomics (32-bit objects only: every use upstream is an int, an unsigned or a pointer-sized flag) ----
+#ifdef __cplusplus
+extern "C" {
+long __cdecl _InterlockedCompareExchange(long volatile *destination, long exchange, long comparand);
+long __cdecl _InterlockedExchange(long volatile *destination, long value);
+long __cdecl _InterlockedExchangeAdd(long volatile *destination, long value);
+}
+#pragma intrinsic(_InterlockedCompareExchange, _InterlockedExchange, _InterlockedExchangeAdd)
+
+#define __ATOMIC_RELAXED 0
+#define __ATOMIC_ACQUIRE 2
+#define __ATOMIC_RELEASE 3
+#define __ATOMIC_ACQ_REL 4
+#define __ATOMIC_SEQ_CST 5
+
+template <class T> inline T x360_atomic_load(const volatile T *p)
+{
+    typedef char four_bytes[sizeof(T) == 4 ? 1 : -1];
+    T value = *p;
+    __lwsync();
+    return value;
+}
+template <class T, class V> inline void x360_atomic_store(volatile T *p, V value)
+{
+    typedef char four_bytes[sizeof(T) == 4 ? 1 : -1];
+    __lwsync();
+    *p = (T)value;
+    __sync();
+}
+template <class T, class V> inline bool x360_atomic_compare_exchange(volatile T *p, T *expected, V desired)
+{
+    typedef char four_bytes[sizeof(T) == 4 ? 1 : -1];
+    long old = _InterlockedCompareExchange((long volatile *)p, (long)(T)desired, (long)*expected);
+    if (old == (long)*expected)
+        return true;
+    *expected = (T)old;
+    return false;
+}
+template <class T, class V> inline T x360_atomic_fetch_add(volatile T *p, V value)
+{
+    typedef char four_bytes[sizeof(T) == 4 ? 1 : -1];
+    return (T)_InterlockedExchangeAdd((long volatile *)p, (long)value);
+}
+// A one-byte flag (atomic_flag): the exchange is done on the aligned word that holds it.
+inline bool x360_atomic_test_and_set(volatile void *flag)
+{
+    uintptr_t address = (uintptr_t)flag;
+    long volatile *word = (long volatile *)(address & ~(uintptr_t)3);
+    long mask = 0xFFL << (8 * (3 - (int)(address & 3)));   // big-endian: byte 0 is the high byte
+    for (;;) {
+        long old = *word;
+        if (old & mask)
+            return true;
+        if (_InterlockedCompareExchange(word, old | (0x01010101L & mask), old) == old)
+            return false;
+    }
+}
+inline void x360_atomic_clear(volatile void *flag)
+{
+    uintptr_t address = (uintptr_t)flag;
+    long volatile *word = (long volatile *)(address & ~(uintptr_t)3);
+    long mask = 0xFFL << (8 * (3 - (int)(address & 3)));
+    for (;;) {
+        long old = *word;
+        if (_InterlockedCompareExchange(word, old & ~mask, old) == old)
+            return;
+    }
+}
+#define __atomic_load_n(p, order) x360_atomic_load(p)
+#define __atomic_store_n(p, v, order) x360_atomic_store(p, v)
+#define __atomic_compare_exchange_n(p, e, d, weak, s, f) x360_atomic_compare_exchange(p, e, d)
+#define __atomic_fetch_add(p, v, order) x360_atomic_fetch_add(p, v)
+#define __atomic_test_and_set(p, order) x360_atomic_test_and_set(p)
+#define __atomic_clear(p, order) x360_atomic_clear(p)
+#define __builtin_ia32_pause() YieldProcessor()
+#endif
+
 #endif

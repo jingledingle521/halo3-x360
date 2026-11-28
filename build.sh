@@ -5,14 +5,18 @@
 #   FORCE=1 build.sh    recompile every unit (needed after a header change: there is no header dependency tracking)
 # Environment: XDK_DIR (default E:/xdk360/XDK), JOBS (default: all cores), PYTHON (default python).
 set -e
+export MSYS_NO_PATHCONV=1
 ROOT="$(cd "$(dirname "$0")" && pwd -W)"
 BUILD="${X360_BUILD:-$ROOT/build}"
+XDK="${XDK_DIR:-E:/xdk360/XDK}"
+TP="$XDK/techpreview/jul12compiler"
 PY="${PYTHON:-python} -I"
-mkdir -p "$BUILD/obj" "$BUILD/log" "$BUILD/link" "$BUILD/out"
+mkdir -p "$BUILD/obj" "$BUILD/log" "$BUILD/link" "$BUILD/out" "$BUILD/xobj" "$BUILD/xsrc"
 [ -f "$ROOT/upstream/README.md" ] || { echo "build.sh: upstream/ is empty: run  git submodule update --init"; exit 1; }
 
 $PY "$ROOT/tools/prepare.py"
 
+# ---- the game: upstream/tu ----
 cd "$ROOT/upstream"
 find tu -name '*.cpp' | sort > "$BUILD/units.txt"
 # objects of units that upstream removed or renamed
@@ -34,17 +38,34 @@ if [ "$fail" != 0 ]; then
   exit 1
 fi
 
-# Upstream port/ sources compiled as they are (upstream-sources.txt), into build/xobj.
-export MSYS_NO_PATHCONV=1
-XDK="${XDK_DIR:-E:/xdk360/XDK}"
-TP="$XDK/techpreview/jul12compiler"
-mkdir -p "$BUILD/xobj"
+# ---- upstream port/ sources compiled as they are (upstream-sources.txt), and this overlay's own (src/) ----
+# Everything is compiled as C++ (this compiler's C is C89). A .c source is read inside extern "C", so what it defines
+# keeps the C names its callers use.
 rm -f "$BUILD"/xobj/*.obj
-grep -v '^#' "$ROOT/upstream-sources.txt" | tr -d '' | while IFS='|' read -r src flags; do
+compile_extra() {  # <source relative to upstream/ or absolute> <flags>
+  local src="$1" flags="$2" name input
+  name="$(echo "$src" | sed 's#^.*/halo3-x360/##; s#[/:]#__#g; s#\.[a-z]*$##')"
+  input="$src"
+  [ -f "$BUILD/override/$src" ] && input="$BUILD/override/$src"
+  case "$src" in
+    *.c) case "$input" in [A-Za-z]:*) ;; *) input="$ROOT/upstream/$input";; esac
+         printf 'extern "C" {\n#include "%s"\n}\n' "$input" > "$BUILD/xsrc/$name.cpp"
+         input="$BUILD/xsrc/$name.cpp";;
+  esac
+  "$TP/bin/win32/cl.exe" /nologo /c $flags /D_XBOX /DXBOX /DNDEBUG /I "$ROOT/shim" /I "$BUILD/shim-upstream" \
+    /I . /I include /I metadata/judge-inputs /I port/sdk /I "$(dirname "$src")" /I "$TP/include/xbox" /I "$XDK/include/xbox" \
+    "/Fo$BUILD/xobj/$name.obj" "$input" > "$BUILD/log/x__$name.log" 2>&1 || { echo "FAILED $src"; grep -m8 error "$BUILD/log/x__$name.log"; return 1; }
+}
+HOST_FLAGS='/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h'
+while IFS='|' read -r src flags; do
   [ -n "$src" ] || continue
-  name="$(echo "$src" | sed 's#/#__#g; s#\.[a-z]*$##')"
-  "$TP/bin/win32/cl.exe" /nologo /c $flags /D_XBOX /DXBOX /DNDEBUG /I "$ROOT/shim" /I "$BUILD/shim-upstream"     /I include /I metadata/judge-inputs /I "$TP/include/xbox" /I "$XDK/include/xbox"     "/Fo$BUILD/xobj/$name.obj" "$src" > "$BUILD/log/x__$name.log" 2>&1 || { echo "FAILED $src"; cat "$BUILD/log/x__$name.log"; exit 1; }
+  compile_extra "$src" "$flags"
+done < <(grep -v '^#' "$ROOT/upstream-sources.txt" | tr -d '\r')
+for src in "$ROOT"/src/*.cpp; do
+  [ -e "$src" ] || continue
+  compile_extra "$src" "$HOST_FLAGS"
 done
-echo "upstream sources: $(ls "$BUILD"/xobj/*.obj 2>/dev/null | wc -l) compiled"
+echo "extra sources: $(ls "$BUILD"/xobj/*.obj 2>/dev/null | wc -l) compiled"
+
 [ "$1" = compile ] && exit 0
 bash "$ROOT/link.sh"

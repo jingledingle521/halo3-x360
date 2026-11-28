@@ -36,5 +36,65 @@
         "replace": "*(const XMVECTOR*)&k_"
       }
     ]
+  },
+  {
+    "unit": "port/sdk/bink/bink_fft.cpp",
+    "why": "C++11 brace-initialized temporaries; this compiler is C++03. x360_make is in shim/x360_clang_compat.h.",
+    "edits": [
+      {
+        "regex": "\\bs_complex\\s*\\{\\s*([^{};\\n]*?)\\s*\\}",
+        "count": 7,
+        "replace": "x360_make<s_complex>(\\1)"
+      }
+    ]
+  },
+  {
+    "unit": "port/sdk/audio/xaudio_engine.cpp",
+    "why": "C++11 brace-initialized temporaries; this compiler is C++03.",
+    "edits": [
+      {
+        "regex": "\\bs_vec\\s*\\{\\s*([^{};\\n]*?)\\s*\\}",
+        "count": 2,
+        "replace": "x360_make<s_vec>(\\1)"
+      }
+    ]
+  },
+  {
+    "unit": "port/sdk/bink/bink_read.cpp",
+    "why": "g_bink_sound_tracks is the address 8 bytes into g_bink_sound_track_list. Upstream says so with GNU assembly; here the link step defines the block with both names (joined-symbols.txt), so the definition and the assembly are taken out.",
+    "edits": [
+      {
+        "regex": "^s_bink_sound_track_list g_bink_sound_track_list;$",
+        "count": 1,
+        "replace": "// x360: defined by the link step (joined-symbols.txt)"
+      },
+      {
+        "regex": "__asm__\\(\"\\.globl \" BINK_SYMBOL\\(g_bink_sound_tracks\\)[^;]*;",
+        "count": 1,
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "unit": "port/sdk/bink/bink_codec.c",
+    "why": "The bit reader loads 8 bytes of the (little-endian) Bink stream as one host word; upstream's hosts are little-endian, the console is big-endian.",
+    "edits": [
+      {
+        "find": "memcpy(&v, b->data + byte, 8); // the hosts are little-endian",
+        "count": 1,
+        "replace": "memcpy(&v, b->data + byte, 8); v = _byteswap_uint64(v); // x360: little-endian stream, big-endian console"
+      }
+    ]
+  },
+  {
+    "unit": "port/sdk/audio/xma_decoder.c",
+    "why": "The bit reader loads 4 bytes of the (big-endian) XMA stream and swaps them for a little-endian host; on the console the loaded word is already in stream order.",
+    "edits": [
+      {
+        "find": "__builtin_bswap32(word)",
+        "count": 1,
+        "replace": "word /* x360: big-endian console, no swap */"
+      }
+    ]
   }
 ]

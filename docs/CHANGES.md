@@ -4,94 +4,104 @@ Measured against upstream 684c2ae with the XDK at `E:\xdk360\XDK` (compiler set 
 cl 16.10.16045; SDK libraries 2.0.21256). "Done" means it compiles, links and passes `tools/verify.py`. Nothing in
 this document has been confirmed by running the game: no build has been run yet.
 
-## How the two builds differ
+## How the builds differ
 
 | Layer | PC build (upstream) | Xbox 360 build (this repo) |
 | --- | --- | --- |
-| Game source `tu/` (1096 units) | clang, x86-64, with 72 units replaced from `port/probe/tu` | XDK compiler, PowerPC, upstream units as they are (3 with small text edits, 2 skipped) |
-| Xbox SDK (`xtl.h`, D3D, XAM, XNet, ...) | reimplemented in `port/sdk` (about 117,000 lines) | the real XDK libraries |
-| Data the source does not define | `port/probe/retailfill` + specs, byte swapped, x86 thunks | `tools/gen.py` + the same specs, copied as is |
-| Functions the source does not define | implemented in `port/sdk`, `port/probe/extra` | stubs that name themselves and stop (356), to be replaced below |
+| Game source `tu/` (1096 units) | clang, x86-64, with 72 units replaced from `port/probe/tu` | XDK compiler, PowerPC, upstream units (6 skipped, 3 with text edits, 76 guards switched on) |
+| Xbox SDK (`xtl.h`, D3D, XAM, XNet, ...) | reimplemented in `port/sdk` | the real XDK libraries |
+| Library code retail linked statically (heap, XAudio 1, Bink, XHV, zlib) | `port/sdk` | the same `port/sdk` sources, compiled for the console, on `src/x360_host.cpp` |
+| Data the source does not define | `port/probe/retailfill` + specs, byte swapped | `tools/gen.py` + the same specs, copied as is |
+| Functions the source does not define | implemented in `port/sdk`, `port/probe/extra` | stubs that name themselves and stop (263) |
 | Game data files | converted to little-endian at load (`port/data`) | used as they are from the disc |
 | Renderer | Vulkan / D3D12 translation of Xenos | the console's own D3D9 |
+
+Upstream's source has a third audience besides these two: its own byte-matching console build, which takes anything
+the source does not define from the retail image by address. That is why definitions the PC needs sit behind
+`#if !defined(_XBOX) || defined(__clang__)`: the matching build must not see them. This build is a console build
+that is relinked, so it needs them too (item 6 below).
 
 ## Done
 
 1. **Compiler set.** The XDK's main include folder has no C/C++ runtime headers; the build uses the jul12 compiler
    with its own runtime headers and libraries plus the XDK's SDK headers and libraries.
-2. **XDK 6130 names** (`shim/x360_prelude.h`, `shim/x360_checked.h`, applied per unit by `unit-flags.txt`):
-   `XHashMemoryBegin/Update/End` and `XHASH_STATE` (now `...SHA1Deprecated` / `XHASH_STATE_SHA1`),
-   `XN_CUSTOM_GAMEBANNERPRESSED`, `_CHECKED_BASE`, `_ASSIGN_FROM_BASE`. Six units.
-3. **XAudio 1 and XHV declarations** (`upstream-headers.txt`): taken from upstream's clean-room headers so the 17
-   sound and voice units compile. Declarations only.
-4. **Three unit edits** (`unit-edits.json`): an `XVIDEO_MODE` name collision in `cinematics.cpp`, two C++ library
-   throw helpers in `state_variable_filter_effect.cpp`, an `XMVECTORI` cast in `rasterizer_resource_definitions.cpp`.
-5. **Direct3D internals** (`skip-units.txt`, `shim/d3d9/device.h`): `tu/d3d9/initialize.cpp` and `query.cpp` are
-   pieces of the 6130 d3d9.lib and write its private device state. They are left out; the one call the game makes
-   into them goes to the public `D3DDevice_BeginConditionalSurvey`. **Needs a run to confirm** occlusion queries.
-6. **Undefined data** (`tools/gen.py`): 177 blocks of retail data with 11,920 pointers re-aimed at this link's
-   symbols, 85 zeroed blocks, the retail constant pool with 72 names at their retail offsets, 2 thread-local
-   variables. All checked in the linked image.
-7. **Packaging**: `imagexex` with title ID 4D5307E6.
+2. **XDK 6130 names** (`shim/x360_prelude.h`, `shim/x360_checked.h`, per unit in `unit-flags.txt`): six units.
+3. **XAudio 1 and XHV declarations** (`upstream-headers.txt`): from upstream's clean-room headers.
+4. **Three game unit edits** (`unit-edits.json`): `cinematics.cpp`, `state_variable_filter_effect.cpp`,
+   `rasterizer_resource_definitions.cpp`.
+5. **SDK library fragments left out** (`skip-units.txt`): two pieces of the 6130 d3d9.lib (the one call the game
+   makes into them goes to the public `D3DDevice_BeginConditionalSurvey`, `shim/d3d9/device.h`) and four pieces of
+   the 6130 d3dx9.lib image encoders. **Needs a run to confirm** occlusion queries and screenshots.
+6. **Definitions behind PC-only guards** (`enabled-guards.txt`, `tools/guarded.py`, `tools/reject_guards.py`):
+   76 guards switched on, 19 tried and rejected because the console compiler cannot build their contents (C++11
+   aggregate initialisation in the GPU shader tables, `__builtin_trap`, a symbol alias attribute). The rejected ones
+   stay generated from the retail image.
+7. **Library code from upstream's own replacements** (`upstream-sources.txt`, `shim/x360_clang_compat.h`):
+   19 `port/sdk` sources compiled as they are: the Rockall heap, the Bink 1 decoder, the XAudio 1 engine with its
+   XMA2 decoder and software mixer, zlib, the XHV voice engine and codec. Five text edits make them fit this compiler
+   and this byte order (`unit-edits.json`): brace-initialised temporaries in two files, a symbol defined by GNU
+   assembly, and two bit readers that assumed a little-endian host.
+8. **Console host layer** (`src/x360_host.cpp`): what those sources ask of their host. Audio out through XAudio2
+   (16-bit PCM, stereo or 5.1, 48 kHz), two threads, a clock, the log. No microphone yet.
+9. **Undefined data** (`tools/gen.py`): 53 blocks of retail data with pointers re-aimed, 48 zeroed blocks, the
+   retail constant pool with 63 names at their retail offsets, 2 thread-local variables, one block with two names
+   (`joined-symbols.txt`), and two name-matching rules that resolved the four items with no retail address.
+10. **Packaging**: `imagexex` with title ID 4D5307E6.
 
-## Left to do, in the order a run will need them
+## Left to do
 
-### A. Start-up (blocks everything)
-- **ROCKALL heap, 19 functions.** The game's allocator (`ROCKALL_FRONT_END`, `ROCKALL_BACK_END`). Retail linked a
-  prebuilt library. Upstream's replacement is in `port/sdk/kernel`. Needed: an implementation of the same classes
-  over the console's own heap.
-- **Havok hooks, 13 functions** (`havok_aligned_malloc/free`, thread memory and thread notifications). Small.
-- **4 data items with no retail address**: `g_havok_world`, `k_havok_pack_minimum`, `k_havok_pack_maximum`,
-  `k_havok_phantom_byte_rounding_bias`. They are zero-filled now, which is almost certainly wrong for the three
-  constants. Needed: their addresses (an `// @address` tag upstream, or a line in a fill spec).
-- **A way to run it.** Xenia on the PC, or a console with a debug output. Every item below is found by running.
+### A. A way to run it
+Xenia on the PC, or a console with debug output. Everything below this line is found or confirmed by running.
 
-### B. Library code the retail game linked statically and this XDK does not have
-- **XAudio 1, 28 functions.** The sound engine (`sound_xaudio_xenon*.cpp`) is written against it. Options: a null
-  implementation first (silent game); then real output through XAudio2, or upstream's software mixer
-  (`port/sdk/audio`, about 6,000 lines of portable C) with an XAudio2 back end.
-- **Bink video, 24 functions** (`BinkOpen` and the decoder's internals). Upstream decodes Bink 1 itself in
-  `port/sdk/bink`. First step: make opens fail so movies are skipped, as the game allows.
-- **XHV voice, 1 function** (`XHVCreateEngine`): the XDK ships XHV2, a different interface. Voice chat off first.
-- **zlib / PNG / JPEG inside d3dx9, 12 functions**: screenshot encoders. Upstream replaces them too.
-- **Minidump, 6 functions**: crash reporting. Can stay stubbed.
+### B. To confirm in the host layer and the replacements
+- XAudio2 accepting 16-bit PCM in native byte order; the choice of hardware threads 5 and 4.
+- Nothing more being needed after Bink writes into a texture (`port_vk_texels_written` is a no-op here).
+- Byte order elsewhere in the 19 replacement sources (two sites corrected; none other found by search).
+- Whether the software mixer keeps up on the console's CPU. Upstream wrote it for PCs.
 
-### C. Game functions the source does not define, 40
-Most are virtual members of abstract classes (`c_simulation_event_definition`, `c_restricted_memory_callbacks`):
-retail has pure-call slots there, and a stub that stops is the right behaviour. The rest need a look each:
+### C. Game functions that still need a body (about 21)
+`XTLGetLanguage`, `XShowMarketplaceUI_thunk`, `main_game_submit_live_request`, `pix_add_named_counter`,
 `rasterizer_set_packed_blend_state`, `rasterizer_device_prepare_thread_release`, `render_decorators`,
-`game_engine_build_netgame_goal_spawn_influencer`, `main_game_submit_live_request`, `XTLGetLanguage`,
-`XShowMarketplaceUI_thunk`, `pix_add_named_counter`, `restricted_memory_copy_*`, `tag_resource_cache_*`,
-two `c_network_session_parameter` setters, and three `quick_sort_recursive` instances.
+`restricted_memory_copy_aligned_blocks`, `restricted_memory_copy_unaligned_blocks`,
+`sound_xaudio_waves_allocation_size`, `tag_resource_cache_module_get_section`,
+`tag_resource_cache_module_section_count`, `tag_resource_cache_next_readable_memory_range`, three
+`quick_sort_recursive` instances, two `c_network_session_parameter` setters, a `c_http_stored_buffer_downloader`
+assignment, and three `c_restricted_memory_callbacks` members. Where retail has the function, `tools/disasm.py` shows
+it.
 
-### D. 213 unnamed retail functions that copied tables point to
-They come from vtables and RTTI records pulled in with retail data. Each is a stub; one only matters if the game
-calls through that slot. Naming them upstream (`metadata/judge-inputs/retail-names.tsv`) resolves them to the
-functions the source already defines.
+### D. Stubs that are correct as stubs (about 32)
+- 8 Havok hooks: retail folds them into a single trap; upstream's comments call them unreachable.
+- About 18 virtual members of abstract classes: retail has pure-call slots.
+- 6 minidump helpers: crash reporting only.
 
-### E. 212 pointers left null
-203 are RTTI records pointing at type descriptors (not used by a build without RTTI). 9 are in
-`g_bink_sound_tracks`. Listed in `build/link/gen/notes.txt`.
+### E. 210 unnamed retail functions that copied tables point to
+From vtables and RTTI records pulled in with retail data. One matters only if the game calls through that slot.
+Naming them upstream (`metadata/judge-inputs/retail-names.tsv`) resolves them to functions the source defines.
 
-### F. Multiplayer without Xbox Live (the goal)
-Upstream's System Link transport is `port/sdk/online`: `lan.c` (the core, portable C, wire format documented as
-big-endian with explicit byte packing), `xnet.c` and `winsock_offline.cpp` (the XNet and Winsock functions the game
-calls, routed to `lan.c`), and one small host file per platform (`lan_windows.c`, `lan_linux.c`).
-- Needed: a `lan_xbox360.c` host file (UDP through the console's sockets, which on an RGH/JTAG console needs
-  `XNetStartup` with security bypassed), and linking `xnet.c` + `winsock_offline.cpp` + `lan.c` in place of the XDK's
-  XNet for those calls.
+### F. 212 pointers left null
+203 are RTTI records pointing at type descriptors (unused without RTTI). 9 are in `g_bink_sound_tracks`' retail
+neighbourhood. Listed in `build/link/gen/notes.txt`.
+
+### G. Microphone capture
+`xhv_host_capture_*` in `src/x360_host.cpp` report no device. Voice is receive-only until they are written.
+
+### H. Multiplayer without Xbox Live (the goal)
+Upstream's System Link transport is `port/sdk/online`: `lan.c` (portable C, wire format documented as big-endian
+with explicit byte packing), `xnet.c` and `winsock_offline.cpp` (the XNet and Winsock functions the game calls,
+routed to `lan.c`), and one small host file per platform (`lan_windows.c`, `lan_linux.c`).
+- Needed: add those three sources to `upstream-sources.txt`, write the console's host file in `src/` (UDP through
+  the console's sockets, which on an RGH/JTAG console needs `XNetStartup` with security bypassed), and keep the XDK's
+  XNet from also defining the same functions.
 - Online play through the project's server is `live.c` (about 3,900 lines) plus `xlive_offline.cpp`; it needs HTTP
   and TLS on the console.
 - **Open question:** whether game packets are byte-compatible between a little-endian PC build and the console.
   The transport is; the game payload is written by the game's own bitstream code and has not been examined.
 
-### G. Things that may differ between XDK 6130 and this XDK and only show at run time
+### I. XDK 6130 against this XDK
 The game inlines Direct3D state code from the SDK headers and was written against the 6130 device layout. With this
 XDK's headers and library the two agree with each other, but any game code that reaches into the device by fixed
-offset (as the two skipped units did) would be wrong. None is known beyond the two skipped units.
+offset (as the two skipped units did) would be wrong. None is known beyond those two.
 
 ## Things deliberately not taken from upstream's PC build
 `port/probe/tu` (72 replaced units), `port/probe/extra` (in-game Guide, mouse UI, high frame rate interpolation),
-`port/sdk/d3d` (Vulkan/D3D12), `port/data` (byte order conversion), `port/shaders`. In the 72 replaced units,
-1,763 changed lines are inside PC-only guards and 2,465 are not; the unguarded ones are written for the PC build's
-compiler, data layout or renderer, and the 360 build uses the upstream originals instead.
+`port/sdk/d3d` (Vulkan/D3D12), `port/data` (byte order conversion), `port/shaders`, and the PC host files.
