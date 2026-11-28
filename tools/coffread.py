@@ -63,6 +63,32 @@ def defined_externals(paths):
     return out
 
 
+def initialized_externals(paths):
+    """External symbols the objects define in a section that has content (not .bss, not code)."""
+    out = set()
+    for path in paths:
+        b = open(path, "rb").read()
+        if len(b) < 20:
+            continue
+        machine, nsec, _, symtab, nsym, opt, _ = struct.unpack_from("<HHIIIHH", b, 0)
+        if machine != 0x01F2 or symtab == 0:
+            continue
+        flags = [struct.unpack_from("<I", b, 20 + opt + 40 * k + 36)[0] for k in range(nsec)]
+        strtab = symtab + 18 * nsym
+        i = 0
+        while i < nsym:
+            raw = b[symtab + 18 * i:symtab + 18 * i + 18]
+            section, storage = struct.unpack_from("<h", raw, 12)[0], raw[16]
+            if storage == 2 and 0 < section <= nsec and not flags[section - 1] & 0x80 and not flags[section - 1] & 0x20:
+                if raw[:4] == b"\0\0\0\0":
+                    off = struct.unpack_from("<I", raw, 4)[0]
+                    out.add(b[strtab + off:b.index(b"\0", strtab + off)].decode("latin-1"))
+                else:
+                    out.add(raw[:8].rstrip(b"\0").decode("latin-1"))
+            i += 1 + raw[17]
+    return out
+
+
 def library_symbols(path):
     """Public symbols of a .lib, from its first linker member."""
     b = open(path, "rb").read()

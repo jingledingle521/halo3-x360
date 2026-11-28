@@ -72,4 +72,5 @@ def main():
         print("wrote %s (%d bytes)" % (sys.argv[4], fsize))
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -12,7 +12,7 @@
   },
   {
     "unit": "tu/blamlibxbox/state_variable_filter_effect.cpp",
-    "why": "std::_String_base (XDK 6130 C++ library) does not exist in this XDK's library; its two throw helpers are free functions there.",
+    "why": "std::_String_base (XDK 6130 C++ library) does not exist in this XDK's library; its two throw helpers are free functions there. Also: With the console compiler these names are file statics that upstream's byte-matching build lays over the Waves import view by address. Relinked, they are separate variables: the import routine fills the view and the readers see zeros (found on hardware: start-up halted at sound_xaudio_xenon_initialize_dsp_manager). Take the branch that binds the names to the view's fields.",
     "edits": [
       {
         "find": "std::_String_base::_Xran()",
@@ -23,6 +23,16 @@
         "find": "std::_String_base::_Xlen()",
         "count": 1,
         "replace": "std::_Xlength_error(\"string too long\")"
+      },
+      {
+        "regex": "#if defined[(]_MSC_VER[)] && !defined[(]__clang__[)](\\s*(?:t_state_variable_filter_proc g_state_variable_filter_proc = 0;|static svf_callback_entry svf_set_mode_proc,|extern \"C\"\\s*[{]\\s*static voice_queue_create_filter_proc))",
+        "count": 3,
+        "replace": "#if 0\\1"
+      },
+      {
+        "regex": "#if !defined[(]_MSC_VER[)] [|][|] defined[(]__clang__[)](\\s*#include \"sound/sound_xaudio_xenon_imports.h\")",
+        "count": 1,
+        "replace": "#if 1\\1\nvoid *&sound_xaudio_waves_procedure_slot(unsigned int index);"
       }
     ]
   },
@@ -50,12 +60,17 @@
   },
   {
     "unit": "port/sdk/audio/xaudio_engine.cpp",
-    "why": "C++11 brace-initialized temporaries; this compiler is C++03.",
+    "why": "C++11 brace-initialized temporaries; this compiler is C++03. Also: upstream's XAudioGetSpeakerConfig replaces the console's own (xboxkrnl), which the XAudio2 library calls while the output is being opened; upstream's version waits for that same open, so the audio thread deadlocked (found on hardware). The console's own function serves both callers.",
     "edits": [
       {
         "regex": "\\bs_vec\\s*\\{\\s*([^{};\\n]*?)\\s*\\}",
         "count": 2,
         "replace": "x360_make<s_vec>(\\1)"
+      },
+      {
+        "find": "HRESULT XAudioGetSpeakerConfig(LPXAUDIOSPEAKERCONFIG pConfig)",
+        "count": 1,
+        "replace": "static HRESULT x360_unused_XAudioGetSpeakerConfig(LPXAUDIOSPEAKERCONFIG pConfig)"
       }
     ]
   },
@@ -105,6 +120,50 @@
         "regex": "[(]port_lan_address[)]\\s*[{]\\s*([^{};\\n]*?)\\s*[}]",
         "count": 5,
         "replace": "x360_make<port_lan_address>(\\1)"
+      }
+    ]
+  },
+  {
+    "unit": "tu/blamlibxbox/font_group.cpp",
+    "why": "The console branch finds the neighbouring swap definitions by their position in the retail image (CONTAINING_RECORD from one global). A relinked image does not keep that layout; use the branch that defines the whole table. Found on hardware: first crash of the first run.",
+    "edits": [
+      {
+        "regex": "(font_group_get_swap_storage[(][)]\\s*[{]\\s*)#if !defined[(]_XBOX[)] [|][|] defined[(]__clang__[)]",
+        "count": 1,
+        "replace": "\\1#if 1"
+      }
+    ]
+  },
+  {
+    "unit": "tu/blamlibxbox/font_cache.cpp",
+    "why": "The console branch finds the neighbouring swap definitions by their position in the retail image (CONTAINING_RECORD from one global). A relinked image does not keep that layout; use the branch that defines the whole table. Found on hardware: first crash of the first run.",
+    "edits": [
+      {
+        "regex": "(font_cache_get_swap_storage[(][)]\\s*[{]\\s*)#if !defined[(]_XBOX[)] [|][|] defined[(]__clang__[)]",
+        "count": 1,
+        "replace": "\\1#if 1"
+      }
+    ]
+  },
+  {
+    "unit": "tu/blamlibxbox/sound_xaudio_xenon.cpp",
+    "why": "With the console compiler these names are file statics that upstream's byte-matching build lays over the Waves import view by address. Relinked, they are separate variables: the import routine fills the view and the readers see zeros (found on hardware: start-up halted at sound_xaudio_xenon_initialize_dsp_manager). Take the branch that binds the names to the view's fields.",
+    "edits": [
+      {
+        "regex": "#if defined[(]_MSC_VER[)] && !defined[(]__clang__[)](\\s*static unsigned char g_xaudio_waves_procedures_imported;)",
+        "count": 1,
+        "replace": "#if 0\\1"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/voice_queue.cpp",
+    "why": "g_voice_queue_get_effect_version is slot 3 of the Waves import view (see sound_xaudio_xenon.cpp); bind it to the view instead of a separate variable.",
+    "edits": [
+      {
+        "regex": "#if !defined[(]_MSC_VER[)] [|][|] defined[(]__clang__[)](\\s*#include \"sound/sound_xaudio_xenon_imports.h\")",
+        "count": 1,
+        "replace": "#if 1\\1\nvoid *&sound_xaudio_waves_procedure_slot(unsigned int index);"
       }
     ]
   }

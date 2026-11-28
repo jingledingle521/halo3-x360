@@ -1,0 +1,18 @@
+# Console-only branches of upstream units that depend on where the retail image keeps its data, switched off so the
+# other branch is compiled. Format and reasons: tools/prepare.py, docs/CHANGES.md.
+#   unit|<first line of the guarded text>   |   unit|*   |   unit|!<first line to keep>
+
+# The eight interface pointers of network_globals.obj and network_life_cycle.obj are read through structs laid over
+# both units' variables, and the online globals through a view anchored at g_online_cached_users.
+# Kept: the two checksum word reads (big-endian word reads; the other branch is for little-endian hosts).
+# Found on hardware: network_initialize passed null objects.
+tu/networkinglibxbox/network_globals.cpp|*
+tu/networkinglibxbox/network_globals.cpp|!case 6: a += words[0]; b += words[1] >> 16; break;
+tu/networkinglibxbox/network_globals.cpp|!const unsigned long *identifier_words = (const unsigned long *)&identifier;
+
+# The observer and the sessions take their interfaces from fixed offsets around one of the pooled pointers instead of
+# from their arguments; the pointers themselves are file statics in two units (not part of the retail-data mirror).
+# Found on hardware: initialize_observer wrote through a null observer.
+tu/networkinglibxbox/network_observer.cpp|// match: 0x3d8dc0: the five interfaces load off the
+tu/networkinglibxbox/network_session.cpp|// match: 0x3cc920: gateway, observer and manager load off the
+tu/networkinglibxbox/network_life_cycle.cpp|// match: 0x8c445c: these four pointers sit in the 0x828c4448..0x828c446c pool

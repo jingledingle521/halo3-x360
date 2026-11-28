@@ -67,6 +67,46 @@ if os.path.isfile(guards_path):
                     enabled += 1
         texts[unit] = "\n".join(lines)
 
+# retail-layout-guards.txt: console-only branches that depend on where the retail image keeps its data (a struct laid
+# over several units' variables, a neighbour reached by offset). A relinked image has another layout, so those guards
+# are switched off and the other branch (the one the PC port runs) is compiled.
+#   unit|<first line of the guarded text>    that guard (every occurrence with that first line)
+#   unit|*                                   every console guard of the unit ...
+#   unit|!<first line>                       ... except this one
+CONSOLE_GUARD = re.compile(r"#\s*if\s+defined\s*\(\s*_XBOX\s*\)\s*&&\s*!\s*defined\s*\(\s*__clang__\s*\)\s*$")
+layout_path = os.path.join(ROOT, "retail-layout-guards.txt")
+layout_off = 0
+if os.path.isfile(layout_path):
+    rules = {}
+    for line in open(layout_path, encoding="utf-8"):
+        line = line.rstrip("\n")
+        if line.strip() and not line.startswith("#"):
+            unit, key = line.split("|", 1)
+            rules.setdefault(unit, []).append(key.strip())
+    for unit, keys in rules.items():
+        text = load(unit)
+        if text is None:
+            continue
+        lines = text.split("\n")
+        everything = "*" in keys
+        keep = {k[1:].strip() for k in keys if k.startswith("!")}
+        want = {k for k in keys if k != "*" and not k.startswith("!")}
+        seen = set()
+        for i, l in enumerate(lines):
+            if not CONSOLE_GUARD.match(l.strip()):
+                continue
+            j = i + 1
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            first = lines[j].strip() if j < len(lines) else ""
+            seen.add(first)
+            if (everything and first not in keep) or first in want:
+                lines[i] = "#if 0 // x360: depends on the retail data layout (was: %s)" % l.strip()
+                layout_off += 1
+        for k in sorted((want | keep) - seen):
+            problems.append("%s: no console guard starts with %r any more (retail-layout-guards.txt)" % (unit, k))
+        texts[unit] = "\n".join(lines)
+
 for entry in json.load(open(os.path.join(ROOT, "unit-edits.json"), encoding="utf-8")):
     text = load(entry["unit"])
     if text is None:

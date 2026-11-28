@@ -40,11 +40,15 @@ echo "   $(grep -E 'LNK2019|LNK2001' link/trial.log | grep -oE 'unresolved exter
 echo "== 2. generate"
 $PY "$ROOT/tools/gen.py" "$L/trial.log" "$L/halo3.map" "$L/gen"
 
+# the units' own copies of the variables the retail-data mirror provides are taken out (tools/objtrim.py)
+$PY "$ROOT/tools/objtrim.py" "$L/gen/mirror-names.txt" "$L/tobj" "$L/objs2.rsp" @link/objs.rsp
+
 echo "== 3. final link"
 "$TP/bin/win32/link.exe" "${COMMON[@]}" /FORCE:MULTIPLE "/MAP:$L/pass2.map" "/OUT:$L/pass2.exe" \
-  @link/objs.rsp link/gen/fill.obj link/x360_runtime.obj $LIBS > link/pass2.log 2>&1 || { grep -E "error" link/pass2.log | head -20; exit 1; }
+  link/gen/fill.obj @link/objs2.rsp link/x360_runtime.obj $LIBS > link/pass2.log 2>&1 || { grep -E "error" link/pass2.log | head -20; exit 1; }
 if grep -qE "LNK2019|LNK2001" link/pass2.log; then echo "   still undefined:"; grep -E "LNK2019|LNK2001" link/pass2.log | head -20; exit 1; fi
-echo "   0 undefined, $(grep -c LNK4006 link/pass2.log) duplicate definitions (first one kept)"
+# fill.obj is first on purpose: its definitions of the retail image's variables replace the units' own (tools/gen.py)
+echo "   0 undefined, $(grep -c LNK4006 link/pass2.log) duplicate definitions (first one kept; $(grep -c '^mirror' link/gen/manifest.tsv) are the retail data mirror)"
 
 echo "== 4. verify"
 $PY "$ROOT/tools/verify.py" "$L/pass2.exe" "$L/pass2.map" "$L/gen/checks.tsv"
@@ -52,7 +56,12 @@ $PY "$ROOT/tools/verify.py" "$L/pass2.exe" "$L/pass2.map" "$L/gen/checks.tsv"
 echo "== 5. package"
 printf '%s\n' '<?xml version="1.0"?>' '<xex>' '  <titleid id="0x4D5307E6"/>' '</xex>' > link/xex.xml
 rm -f out/default.xex
-"$XDK/bin/win32/imagexex.exe" "/IN:$L/pass2.exe" "/OUT:$BUILD/out/default.xex" "/CONFIG:$L/xex.xml" > link/imagexex.log 2>&1 || { cat link/imagexex.log; exit 1; }
+# The retail XEX carries resource sections the game asks for by name at start-up (its SPA data and the Waves effect
+# presets). They are the user's own game data: taken from the unpacked retail image, never stored in this repository.
+SECTIONS=()
+while IFS= read -r line; do SECTIONS+=("/XEXSECTION:$line"); done < <($PY "$ROOT/tools/retail_resources.py" "$ROOT/retail/default.pe" "$BUILD/res" | tr -d '\015')
+"$XDK/bin/win32/imagexex.exe" "/IN:$L/pass2.exe" "/OUT:$BUILD/out/default.xex" "/CONFIG:$L/xex.xml" "${SECTIONS[@]}" > link/imagexex.log 2>&1 || { cat link/imagexex.log; exit 1; }
+echo "resource sections: ${#SECTIONS[@]}"
 ls -la out/default.xex
 
 # The numbers docs/BASELINE.txt records, so an upstream update can be compared against the last known state.

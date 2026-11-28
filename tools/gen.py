@@ -18,7 +18,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import coff
-from coffread import defined_externals, library_symbols, relocs_to
+from coffread import defined_externals, library_symbols, relocs_to, initialized_externals
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.environ.get("X360_BUILD", os.path.join(ROOT, "build"))
@@ -79,9 +79,11 @@ owned = set()    # every address the metadata attributes to something: bounds fo
 # The map only lists what the trial link kept (/OPT:REF): add what the objects and the libraries can supply.
 defined |= defined_externals(glob.glob(os.path.join(BUILD, "obj", "*.obj")) + glob.glob(os.path.join(BUILD, "xobj", "*.obj")) + glob.glob(os.path.join(BUILD, "link", "*.obj")))
 defined -= undefined_set
+library_names = set()
 for lib in open(os.path.join(BUILD, "link", "all-libs.txt")).read().splitlines():
     if lib.strip():
-        defined |= library_symbols(lib.strip()) - undefined_set
+        library_names |= library_symbols(lib.strip())
+defined |= library_names - undefined_set
 
 names = {}       # rva -> [names], in order of trust
 spec_names = {}  # rva -> name (a spec's `name` line wins)
@@ -244,6 +246,13 @@ def schedule_name(name, rva):
         if name != d.sym and name not in d.aliases:
             d.aliases.append(name)
         return d
+    for d in order:
+        if d.rva == rva and d.origin == "auto" and d.sym != name:
+            # a second generated name for the same retail address: one variable
+            if name not in d.aliases:
+                d.aliases.append(name)
+            scheduled[name] = d
+            return d
     return schedule(Datum(name, rva, None, gap_size(rva)))
 
 
@@ -320,6 +329,48 @@ def resolve(word, where):
 
 obj_relocs = relocs_to(glob.glob(os.path.join(BUILD, "obj", "*.obj")) + glob.glob(os.path.join(BUILD, "xobj", "*.obj")), undefined_set)
 
+# names another object can really link against (the map also lists file-local symbols)
+linkable = defined_externals(glob.glob(os.path.join(BUILD, "obj", "*.obj")) + glob.glob(os.path.join(BUILD, "xobj", "*.obj"))) - undefined_set
+
+# ---- the retail image's zero-initialised data, mirrored -----------------------------------------------------------
+# Upstream's console code reads variables where the retail image keeps them: a struct laid over several units'
+# globals, a neighbour reached by offset, one variable under two names. In the retail image all of that is the part
+# of .data that has no file content. fill.obj reserves a block of the same size and defines every named variable at
+# its retail offset in it; it is linked first, so these definitions are the ones kept and every reference - also from
+# the unit that defines the variable itself - lands in the mirror, at the retail layout.
+# Not covered: file-static variables (a static cannot be redefined from outside; see retail-layout-guards.txt) and
+# variables a unit defines with initial content.
+def retail_bss_range():
+    e = struct.unpack_from("<I", image, 0x3C)[0]
+    n = struct.unpack_from("<H", image, e + 6)[0]
+    o = e + 24 + struct.unpack_from("<H", image, e + 20)[0]
+    for k in range(n):
+        if bytes(image[o:o + 8]).rstrip(b"\0") == b".data":
+            vsize, va, rsize = struct.unpack_from("<III", image, o + 8)
+            return va + rsize, va + vsize
+        o += 40
+    raise SystemExit("retail image has no .data section")
+
+
+MIRROR_LO, MIRROR_HI = retail_bss_range()
+MIRROR_BASE = MIRROR_LO & ~0x7F      # keeps every variable's alignment (up to 512, the image's section alignment) as in retail
+initialized = initialized_externals(glob.glob(os.path.join(BUILD, "obj", "*.obj")) + glob.glob(os.path.join(BUILD, "xobj", "*.obj")))
+mirror = {}        # name -> retail rva
+mirror_skipped = []
+for rva in sorted(set(names) | set(spec_names)):
+    if not MIRROR_LO <= rva < MIRROR_HI:
+        continue
+    for n in ([spec_names[rva]] if rva in spec_names else []) + names.get(rva, []):
+        if is_function_name(n) is True or n in mirror:
+            continue
+        if n in library_names:
+            # the installed XDK's own variable: its size and meaning belong to this XDK's library, not to the retail one
+            continue
+        if n in initialized:
+            mirror_skipped.append("%s: retail keeps it in zero-initialised data at 0x%06x, but a unit defines it with content; left to the unit" % (n, rva))
+            continue
+        mirror[n] = rva
+
 cxx_data = {}
 for sym in defined:
     if sym.startswith("?") and not sym.startswith("??") and "@@3" in sym:
@@ -357,6 +408,22 @@ for name in undefined:
             func = in_text(rva)
         else:
             func = coff.REL24 in obj_relocs.get(name, ())
+    if not func and name in mirror:
+        continue
+    if not func and rva is not None and MIRROR_LO <= rva < MIRROR_HI and name not in initialized and name not in library_names:
+        mirror[name] = rva
+        continue
+    if not func and rva is not None and name not in spec_datums:
+        # One retail datum, two names: the source defines it under another name at the same retail address (a class
+        # static and a C global, say). In the retail image they are one variable, so they must be one here too.
+        # Only for storage that is zero in the retail image (variables). A name over initialised retail data is
+        # usually a wider view of constants; that keeps its own copy of the retail bytes (reported in notes.txt).
+        twin = next((n for n in names.get(rva, ()) if n != name and n in linkable and is_function_name(n) is not True), None)
+        if twin is not None:
+            if not any(image[rva:rva + gap_size(rva)]):
+                same_datum[name] = twin
+                continue
+            notes.append("%s: same retail address as %s, kept as a separate copy of initialised retail data" % (name, twin))
     if func:
         stubs.setdefault(name, "undefined in source")
     elif rva is None:
@@ -472,6 +539,16 @@ for d, off in bss_syms:
     obj.define(d.sym, sec_bss, off)
     for a in d.aliases:
         obj.define(a, sec_bss, off)
+
+sec_mirror = obj.section(".bss$r", coff.BSS_FLAGS, b"", size=MIRROR_HI - MIRROR_BASE, align=128)
+for n, rva in sorted(mirror.items(), key=lambda x: (x[1], x[0])):
+    if n in scheduled or n in zero_unknown:
+        continue
+    obj.define(n, sec_mirror, rva - MIRROR_BASE)
+    manifest.append(("mirror", n, "0x%06x" % rva, 0, "replaces a unit's own storage" if n in defined else "not defined by any unit"))
+notes.extend(mirror_skipped)
+with open(os.path.join(out_dir, "mirror-names.txt"), "w", encoding="latin-1", newline="\n") as f:
+    f.write("".join(n + "\n" for n in sorted(mirror) if n not in scheduled and n not in zero_unknown))
 
 # Function stubs: r3 = the function's name, then x360_stub_called (tools/x360_runtime.c), which reports it and stops.
 strings = bytearray()
