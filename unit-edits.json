@@ -381,5 +381,21 @@
         "replace": "        x360_probe[4]++;\n        g_device->Present(NULL, NULL, NULL, NULL);\n"
       }
     ]
+  },
+  {
+    "unit": "tu/graphicslibxbox/screen_postprocess_xenon.cpp",
+    "why": "Switch: HALO3_NO_MOTION_BLUR=1 in halo3_x360.ini turns motion blur off (to tell its artifacts from others; docs/DEBUG-LOOP.md).",
+    "edits": [
+      {
+        "find": "// @address 0x182a38 ?postprocess_player_view@c_screen_postprocess@@SAXPAVc_player_view@@@Z\n",
+        "count": 1,
+        "replace": "extern \"C\" const char *x360_config(const char *name);\n// @address 0x182a38 ?postprocess_player_view@c_screen_postprocess@@SAXPAVc_player_view@@@Z\n"
+      },
+      {
+        "find": "        sqrtf(magnitude_squared3d(&delta)) > 5.0f)\n        {\n            motion_blur = false;\n        }\n",
+        "count": 1,
+        "replace": "        sqrtf(magnitude_squared3d(&delta)) > 5.0f)\n        {\n            motion_blur = false;\n        }\n        const char *no_motion_blur = x360_config(\"HALO3_NO_MOTION_BLUR\");\n        if (no_motion_blur && no_motion_blur[0] == '1')\n            motion_blur = false;\n"
+      }
+    ]
   }
 ]

@@ -84,6 +84,16 @@ clear/resolve shaders (retail links the 2007 D3D, we link the XDK's): ignore the
 in ours are the lead. The frame repeats once per predicated-tiling tile (4 at the menu), so a missing object shows up
 as the same gap in every tile; index counts identify it (the main menu sky dome is a 25730-index strip).
 
+## 5. Known traps between the PC port and the console
+
+- **16-byte vector loads and stores.** The PC port's `__lvx` / `__stvx` are unaligned copies; the console's ignore the
+  low four address bits. Data the portable branches leave unaligned was read and written 16 bytes off (the node
+  orientation scratch buffer, 8 bytes off, made root node matrices garbage: sky culled, menu smeared, physics fed
+  garbage). `shim/x360_clang_compat.h` now maps both to the XDK's unaligned forms. `tools/align_check.py` lists named
+  data that retail kept aligned and this link does not.
+- A frame that shows trails of earlier frames where something should be drawn: nothing is drawn there. Find the
+  missing draws (section 4), then follow that object back through visibility with probes.
+
 ## The loop, in short
 
 1. Form a hypothesis from frames or draw diffs.

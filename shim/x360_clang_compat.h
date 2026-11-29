@@ -157,4 +157,24 @@ void *_ReturnAddress(void);
 // Only the minidump writer asks for it (to record where the stack was); no frame pointer to give on this compiler.
 #define __builtin_frame_address(level) ((void *)0)
 
+// ---- 16-byte vector loads and stores ----
+// The PC port's __lvx / __stvx (port/sdk/include/vectorintrinsics.h) copy 16 bytes from the address as given, and the
+// portable branches are written and tested against that. The console's lvx / stvx ignore the low four address bits:
+// on data that is not 16-byte aligned they read and write the 16 bytes around it, silently. The portable branches leave
+// such data unaligned in places the retail link kept aligned (definitions without alignment, stack copies, the PC's own
+// globals; tools/align_check.py lists the named ones): found when g_object_node_orientation_scratch, 8 bytes off, gave
+// every object without animation a root node matrix of scale 0 (the main menu's sky culled, physics fed garbage).
+// The unaligned forms are the same two instructions' result on aligned data and the PC's result on any data.
+#include <vectorintrinsics.h>
+static __forceinline __vector4 x360_vector_load16(const void *address)
+{
+    return __loadunalignedvector(address);
+}
+static __forceinline void x360_vector_store16(__vector4 value, void *address)
+{
+    __storeunalignedvector(value, address);
+}
+#define __lvx(base, offset) x360_vector_load16((const char *)(base) + (offset))
+#define __stvx(value, base, offset) x360_vector_store16((value), (char *)(base) + (offset))
+
 #endif
