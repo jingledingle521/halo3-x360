@@ -1,0 +1,570 @@
+// Halo 3 Open Source: the installer.
+//
+// A modded console's owner runs this XEX. It finds the owner's own retail Halo 3 (the disc in the drive, or a copy
+// extracted to a folder on the hard drive or a USB drive), checks that it is the release this build was made from, and
+// installs the open-source build next to it: the game's data files copied from the owner's copy, the resource
+// sections the game needs read out of the owner's default.xex, and the open-source executable this installer carries.
+// Nothing of the retail game is in this file.
+//
+// Screen: the CPU composes a 640x360 picture in a linear texture and the GPU stretches it over the screen.
+#include <xtl.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "aes.h"
+#include "xex_resources.h"
+#include "font.h"
+#include "vs.h"
+#include "ps.h"
+
+// ---- the retail release this build was made from -----------------------------------------------------------------
+static const DWORD k_title_id = 0x4D5307E6;
+static const DWORD k_title_version = 0x0000002A;
+static const DWORD k_retail_xex_size = 8929280;
+static const unsigned char k_retail_key[16] = {0x20, 0xB1, 0x85, 0xA5, 0x9D, 0x28, 0xFD, 0xC3,
+                                               0x40, 0x58, 0x3F, 0xBB, 0x08, 0x96, 0xBF, 0x91};
+// The resource sections the game asks for (tools/retail_resources.py): name, address in the image, size.
+static const struct { const char *name; DWORD address, size; } k_resources[] = {
+    {"4D5307E6", 0x831DF900, 0x87810}, {"radio_qn", 0x83270000, 0x491}, {"mix_l360", 0x83270500, 0x210},
+    {"occl_qn", 0x83270780, 0x449},    {"obstr_qn", 0x83270C00, 0x437}, {"01", 0x83280000, 0xA000},
+    {"00", 0x83290000, 0x138},
+};
+static const DWORD k_image_base = 0x82000000;
+static const char *k_install_dir = "hdd:\\Games\\Halo 3 Open Source";
+static const char *k_install_launch = "\\Device\\Harddisk0\\Partition1\\Games\\Halo 3 Open Source\\default.xex";
+static const char *k_default_ini =
+    "# Halo 3 Open Source settings: one NAME=value per line.\r\n"
+    "# The console's memory does not yet fit the audio engine: sound is off until a later release.\r\n"
+    "HALO3_NO_SOUND=1\r\n";
+
+// ---- drives ----------------------------------------------------------------------------------------------------
+struct s_ansi_string { USHORT length, maximum_length; const char *buffer; };
+extern "C" LONG __stdcall ObCreateSymbolicLink(s_ansi_string *link, s_ansi_string *device);
+static void mount(const char *link, const char *device)
+{
+    s_ansi_string l = {(USHORT)strlen(link), (USHORT)(strlen(link) + 1), link};
+    s_ansi_string d = {(USHORT)strlen(device), (USHORT)(strlen(device) + 1), device};
+    ObCreateSymbolicLink(&l, &d);
+}
+
+// ---- shared state between the screen and the worker ----------------------------------------------------------------
+enum e_state { _scanning, _no_source, _choose, _confirm, _installing, _done, _failed };
+struct s_source { char path[MAX_PATH]; char label[96]; int maps; };
+static volatile e_state g_state = _scanning;
+static s_source g_sources[16];
+static int g_source_count;
+static int g_selected;
+static bool g_found_god;
+static char g_status[128] = "Looking for Halo 3...";
+static char g_error[192];
+static volatile ULONGLONG g_done_bytes, g_total_bytes;
+
+static void set_status(const char *text) { strncpy_s(g_status, sizeof(g_status), text, _TRUNCATE); }
+static void fail(const char *text)
+{
+    strncpy_s(g_error, sizeof(g_error), text, _TRUNCATE);
+    g_state = _failed;
+}
+
+static bool file_exists(const char *path) { return GetFileAttributesA(path) != (DWORD)-1; }
+
+static DWORD be32(const unsigned char *p) { return (DWORD)p[0] << 24 | (DWORD)p[1] << 16 | (DWORD)p[2] << 8 | p[3]; }
+
+// The XEX's optional header with this key, or 0 (headers are inside the first `length` bytes).
+static DWORD xex_header(const unsigned char *x, DWORD length, DWORD key)
+{
+    DWORD count = be32(x + 0x14);
+    for (DWORD i = 0; i < count && 0x20 + 8 * i <= length; ++i)
+        if (be32(x + 0x18 + 8 * i) == key)
+            return be32(x + 0x1C + 8 * i);
+    return 0;
+}
+
+// Reads the XEX's headers (everything before the image) into `buffer`; returns their size, 0 on failure.
+static DWORD read_xex_headers(const char *path, unsigned char *buffer, DWORD capacity, DWORD *file_size)
+{
+    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    if (f == INVALID_HANDLE_VALUE)
+        return 0;
+    *file_size = GetFileSize(f, 0);
+    DWORD read = 0;
+    bool ok = ReadFile(f, buffer, 0x18, &read, 0) && read == 0x18 && memcmp(buffer, "XEX2", 4) == 0;
+    DWORD header_size = ok ? be32(buffer + 8) : 0;
+    if (ok && header_size <= capacity) {
+        SetFilePointer(f, 0, 0, FILE_BEGIN);
+        ok = ReadFile(f, buffer, header_size, &read, 0) && read == header_size;
+    } else {
+        ok = false;
+    }
+    CloseHandle(f);
+    return ok ? header_size : 0;
+}
+
+static bool is_retail_halo3(const char *xex_path)
+{
+    static unsigned char headers[0x10000];
+    DWORD size = 0, length = read_xex_headers(xex_path, headers, sizeof(headers), &size);
+    if (!length || size != k_retail_xex_size)
+        return false;
+    DWORD info = xex_header(headers, length, 0x40006);
+    return info && info + 16 <= length && be32(headers + info + 12) == k_title_id &&
+           be32(headers + info + 4) == k_title_version;
+}
+
+static int count_maps(const char *dir)
+{
+    char pattern[MAX_PATH];
+    sprintf_s(pattern, sizeof(pattern), "%s\\maps\\*.map", dir);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    int n = 0;
+    if (h != INVALID_HANDLE_VALUE) {
+        do
+            ++n;
+        while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    return n;
+}
+
+static void consider(const char *dir, const char *where)
+{
+    if (g_source_count >= 16 || _stricmp(dir, k_install_dir) == 0)
+        return;
+    char xex[MAX_PATH], shared[MAX_PATH];
+    sprintf_s(xex, sizeof(xex), "%s\\default.xex", dir);
+    sprintf_s(shared, sizeof(shared), "%s\\maps\\shared.map", dir);
+    if (!file_exists(xex) || !file_exists(shared) || !is_retail_halo3(xex))
+        return;
+    s_source &s = g_sources[g_source_count++];
+    strcpy_s(s.path, sizeof(s.path), dir);
+    s.maps = count_maps(dir);
+    sprintf_s(s.label, sizeof(s.label), "%s  (%s, %d maps)", dir, where, s.maps);
+}
+
+static void scan_tree(const char *dir, const char *where, int depth)
+{
+    consider(dir, where);
+    if (depth == 0)
+        return;
+    char pattern[MAX_PATH];
+    sprintf_s(pattern, sizeof(pattern), "%s\\*", dir);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.' || fd.cFileName[0] == '$')
+            continue;
+        if (_stricmp(fd.cFileName, "Content") == 0 || _stricmp(fd.cFileName, "Cache") == 0)
+            continue;
+        char child[MAX_PATH];
+        sprintf_s(child, sizeof(child), "%s\\%s", dir, fd.cFileName);
+        scan_tree(child, where, depth - 1);
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+}
+
+static DWORD WINAPI scan(LPVOID)
+{
+    set_status("Looking for Halo 3 on the disc, the hard drive and USB drives...");
+    consider("dvd:", "disc");
+    scan_tree("hdd:", "hard drive", 3);
+    scan_tree("usb0:", "USB", 3);
+    scan_tree("usb1:", "USB", 3);
+    g_found_god = file_exists("hdd:\\Content\\0000000000000000\\4D5307E6\\00007000");
+    g_state = g_source_count ? _choose : _no_source;
+    return 0;
+}
+
+// ---- install ---------------------------------------------------------------------------------------------------
+static unsigned char g_copy_buffer[1 << 20];
+
+static bool skip_entry(const char *name, int depth)
+{
+    return name[0] == '.' || name[0] == '$' || (depth == 0 && _stricmp(name, "default.xex") == 0) ||
+           (depth == 0 && _stricmp(name, "x360") == 0) || (depth == 0 && _stricmp(name, "halo3_x360.ini") == 0) ||
+           _stricmp(name, "nxeart") == 0;
+}
+
+static ULONGLONG tree_size(const char *dir, int depth)
+{
+    ULONGLONG total = 0;
+    char pattern[MAX_PATH];
+    sprintf_s(pattern, sizeof(pattern), "%s\\*", dir);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return 0;
+    do {
+        if (skip_entry(fd.cFileName, depth))
+            continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            char child[MAX_PATH];
+            sprintf_s(child, sizeof(child), "%s\\%s", dir, fd.cFileName);
+            total += tree_size(child, depth + 1);
+        } else {
+            total += ((ULONGLONG)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+        }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    return total;
+}
+
+static bool write_file(const char *path, const void *data, DWORD size)
+{
+    HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (f == INVALID_HANDLE_VALUE)
+        return false;
+    DWORD written = 0;
+    bool ok = WriteFile(f, data, size, &written, 0) && written == size;
+    CloseHandle(f);
+    return ok;
+}
+
+static bool copy_file(const char *from, const char *to, ULONGLONG size)
+{
+    // Already there at the same size: an earlier, interrupted install copied it.
+    WIN32_FILE_ATTRIBUTE_DATA existing;
+    if (GetFileAttributesExA(to, GetFileExInfoStandard, &existing) &&
+        (((ULONGLONG)existing.nFileSizeHigh << 32) | existing.nFileSizeLow) == size) {
+        g_done_bytes += size;
+        return true;
+    }
+    HANDLE in = CreateFileA(from, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, 0);
+    if (in == INVALID_HANDLE_VALUE)
+        return false;
+    HANDLE out = CreateFileA(to, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (out == INVALID_HANDLE_VALUE) {
+        CloseHandle(in);
+        return false;
+    }
+    bool ok = true;
+    for (;;) {
+        DWORD read = 0, written = 0;
+        if (!ReadFile(in, g_copy_buffer, sizeof(g_copy_buffer), &read, 0)) {
+            ok = false;
+            break;
+        }
+        if (read == 0)
+            break;
+        if (!WriteFile(out, g_copy_buffer, read, &written, 0) || written != read) {
+            ok = false;
+            break;
+        }
+        g_done_bytes += read;
+    }
+    CloseHandle(in);
+    CloseHandle(out);
+    if (!ok)
+        DeleteFileA(to);   // a partial file would look complete to a later run only if its size matched; remove it
+    return ok;
+}
+
+static bool copy_tree(const char *from, const char *to, int depth)
+{
+    CreateDirectoryA(to, 0);
+    char pattern[MAX_PATH];
+    sprintf_s(pattern, sizeof(pattern), "%s\\*", from);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return true;
+    bool ok = true;
+    do {
+        if (skip_entry(fd.cFileName, depth))
+            continue;
+        char a[MAX_PATH], b[MAX_PATH];
+        sprintf_s(a, sizeof(a), "%s\\%s", from, fd.cFileName);
+        sprintf_s(b, sizeof(b), "%s\\%s", to, fd.cFileName);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            ok = copy_tree(a, b, depth + 1);
+        } else {
+            char text[128];
+            sprintf_s(text, sizeof(text), "Copying %s", fd.cFileName);
+            set_status(text);
+            ok = copy_file(a, b, ((ULONGLONG)fd.nFileSizeHigh << 32) | fd.nFileSizeLow);
+            if (!ok) {
+                sprintf_s(g_error, sizeof(g_error), "Could not copy %s", a);
+            }
+        }
+    } while (ok && FindNextFileA(h, &fd));
+    FindClose(h);
+    return ok;
+}
+
+// The owner's default.xex: the resource sections read out of it (xex_resources.h), written to
+// <install>60es\<name>.bin for src/x360_resources.cpp.
+static bool extract_resources(const char *xex_path)
+{
+    const int n = sizeof(k_resources) / sizeof(k_resources[0]);
+    s_xex_range ranges[n];
+    unsigned char *outputs[n];
+    bool ok = true;
+    for (int i = 0; i < n; ++i) {
+        ranges[i].name = k_resources[i].name;
+        ranges[i].address = k_resources[i].address;
+        ranges[i].size = k_resources[i].size;
+        outputs[i] = (unsigned char *)XPhysicalAlloc(k_resources[i].size, MAXULONG_PTR, 0, PAGE_READWRITE);
+        if (outputs[i])
+            memset(outputs[i], 0, k_resources[i].size);
+        else
+            ok = false;
+    }
+    ok = ok && xex_read_ranges(xex_path, ranges, n, outputs, g_copy_buffer, sizeof(g_copy_buffer), k_retail_key, k_image_base);
+
+    char dir[MAX_PATH], path[MAX_PATH];
+    sprintf_s(dir, sizeof(dir), "%s\\x360", k_install_dir);
+    CreateDirectoryA(dir, 0);
+    sprintf_s(dir, sizeof(dir), "%s\\x360\\res", k_install_dir);
+    CreateDirectoryA(dir, 0);
+    for (int i = 0; i < n; ++i) {
+        sprintf_s(path, sizeof(path), "%s\\%s.bin", dir, k_resources[i].name);
+        if (ok && !write_file(path, outputs[i], k_resources[i].size))
+            ok = false;
+        if (outputs[i])
+            XPhysicalFree(outputs[i]);
+    }
+    return ok;
+}
+
+static DWORD WINAPI install(LPVOID)
+{
+    const s_source &source = g_sources[g_selected];
+    char path[MAX_PATH];
+    CreateDirectoryA("hdd:\\Games", 0);
+    CreateDirectoryA(k_install_dir, 0);
+
+    set_status("Measuring...");
+    g_done_bytes = 0;
+    g_total_bytes = tree_size(source.path, 0);
+    // Room for what is not there yet (an interrupted install's files are skipped), and 64 MB to spare.
+    ULONGLONG present = tree_size(k_install_dir, 0);
+    ULONGLONG needed = g_total_bytes > present ? g_total_bytes - present : 0;
+    ULARGE_INTEGER free_bytes;
+    if (GetDiskFreeSpaceExA("hdd:\\", &free_bytes, 0, 0) && free_bytes.QuadPart < needed + (64ull << 20)) {
+        sprintf_s(g_error, sizeof(g_error), "Not enough space on the hard drive: %u MB needed, %u MB free",
+                  (unsigned)((needed >> 20) + 64), (unsigned)(free_bytes.QuadPart >> 20));
+        g_state = _failed;
+        return 0;
+    }
+    if (!copy_tree(source.path, k_install_dir, 0)) {
+        if (!g_error[0])
+            strcpy_s(g_error, sizeof(g_error), "Copying the game's files failed (is the hard drive full?)");
+        g_state = _failed;
+        return 0;
+    }
+
+    set_status("Reading the game's resources from your default.xex...");
+    sprintf_s(path, sizeof(path), "%s\\default.xex", source.path);
+    if (!extract_resources(path)) {
+        fail("Could not read the resources from your default.xex");
+        return 0;
+    }
+
+    set_status("Writing the open-source executable...");
+    void *game = 0;
+    ULONG game_size = 0;
+    sprintf_s(path, sizeof(path), "%s\\default.xex", k_install_dir);
+    if (!XGetModuleSection(GetModuleHandle(0), "h3game", &game, &game_size) || !write_file(path, game, game_size)) {
+        fail("Could not write the open-source default.xex");
+        return 0;
+    }
+    sprintf_s(path, sizeof(path), "%s\\halo3_x360.ini", k_install_dir);
+    if (!file_exists(path))
+        write_file(path, k_default_ini, (DWORD)strlen(k_default_ini));
+    set_status("Installed.");
+    g_state = _done;
+    return 0;
+}
+
+// ---- screen ----------------------------------------------------------------------------------------------------
+enum { k_width = 640, k_height = 360 };
+static DWORD *g_pixels;
+static int g_pitch;   // in pixels
+
+static void fill(int x, int y, int w, int h, DWORD color)
+{
+    for (int j = y; j < y + h && j < k_height; ++j)
+        for (int i = x; i < x + w && i < k_width; ++i)
+            if (i >= 0 && j >= 0)
+                g_pixels[j * g_pitch + i] = color;
+}
+
+static int text(int x, int y, const char *s, DWORD color)
+{
+    for (; *s; ++s) {
+        int c = (unsigned char)*s;
+        if (c < k_font_first || c > k_font_last)
+            c = '?';
+        const unsigned char *glyph = k_font_pixels[c - k_font_first];
+        for (int j = 0; j < k_font_height; ++j) {
+            int py = y + j;
+            if (py < 0 || py >= k_height)
+                continue;
+            for (int i = 0; i < k_font_cell; ++i) {
+                int px = x + i, a = glyph[j * k_font_cell + i];
+                if (!a || px < 0 || px >= k_width)
+                    continue;
+                DWORD &d = g_pixels[py * g_pitch + px];
+                DWORD r = ((color >> 16 & 255) * a + (d >> 16 & 255) * (255 - a)) / 255;
+                DWORD g = ((color >> 8 & 255) * a + (d >> 8 & 255) * (255 - a)) / 255;
+                DWORD b = ((color & 255) * a + (d & 255) * (255 - a)) / 255;
+                d = 0xFF000000 | r << 16 | g << 8 | b;
+            }
+        }
+        x += k_font_advance[c - k_font_first];
+    }
+    return x;
+}
+
+static void draw()
+{
+    const DWORD background = 0xFF101820, white = 0xFFFFFFFF, grey = 0xFF9AA4B0, accent = 0xFF4FA3E0;
+    fill(0, 0, k_width, k_height, background);
+    fill(0, 0, k_width, 44, 0xFF18263A);
+    text(24, 11, "Halo 3 Open Source - installer", white);
+    int y = 64;
+    switch (g_state) {
+    case _scanning:
+        text(24, y, g_status, grey);
+        break;
+    case _no_source:
+        text(24, y, "No retail Halo 3 found.", white);
+        text(24, y + 32, "Put the Halo 3 disc in the drive, or copy the game's files", grey);
+        text(24, y + 56, "(default.xex and maps\\) to a folder on the hard drive or a USB drive.", grey);
+        if (g_found_god)
+            text(24, y + 96, "A Games on Demand copy is installed: this version cannot read it yet.", accent);
+        text(24, 318, "B  Back to the dashboard", grey);
+        break;
+    case _choose:
+        text(24, y, "Choose your copy of Halo 3:", white);
+        for (int i = 0; i < g_source_count; ++i) {
+            if (i == g_selected)
+                fill(16, y + 30 + 28 * i, k_width - 32, 26, 0xFF24405E);
+            text(28, y + 32 + 28 * i, g_sources[i].label, i == g_selected ? white : grey);
+        }
+        text(24, 318, "A  Install from this copy        B  Back to the dashboard", grey);
+        break;
+    case _confirm:
+        text(24, y, "Install Halo 3 Open Source?", white);
+        text(24, y + 32, "From:", grey);
+        text(90, y + 32, g_sources[g_selected].path, white);
+        text(24, y + 58, "To:", grey);
+        text(90, y + 58, k_install_dir, white);
+        text(24, y + 96, "The game's files are copied from your copy (about 6 GB on the hard drive).", grey);
+        text(24, y + 120, "Nothing is changed in your copy.", grey);
+        text(24, 318, "A  Install        B  Back", grey);
+        break;
+    case _installing: {
+        text(24, y, g_status, white);
+        ULONGLONG total = g_total_bytes ? g_total_bytes : 1;
+        int filled = (int)((k_width - 48) * (g_done_bytes > total ? total : g_done_bytes) / total);
+        fill(24, y + 40, k_width - 48, 18, 0xFF24303E);
+        fill(24, y + 40, filled, 18, accent);
+        char line[96];
+        sprintf_s(line, sizeof(line), "%u of %u MB", (unsigned)(g_done_bytes >> 20), (unsigned)(total >> 20));
+        text(24, y + 70, line, grey);
+        break;
+    }
+    case _done:
+        text(24, y, "Halo 3 Open Source is installed:", white);
+        text(24, y + 30, k_install_dir, accent);
+        text(24, y + 66, "Aurora lists it with your games after its next scan.", grey);
+        text(24, 318, "A  Play now        B  Back to the dashboard", grey);
+        break;
+    case _failed:
+        text(24, y, "The install stopped:", white);
+        text(24, y + 30, g_error, accent);
+        text(24, y + 66, "Run the installer again to continue; copied files are kept.", grey);
+        text(24, 318, "B  Back to the dashboard", grey);
+        break;
+    }
+}
+
+struct s_vertex { float x, y, u, v; };
+
+int main()
+{
+    mount("\\??\\hdd:", "\\Device\\Harddisk0\\Partition1");
+    mount("\\??\\usb0:", "\\Device\\Mass0");
+    mount("\\??\\usb1:", "\\Device\\Mass1");
+    mount("\\??\\dvd:", "\\Device\\Cdrom0");
+
+    IDirect3D9 *d3d = Direct3DCreate9(D3D_SDK_VERSION);
+    D3DPRESENT_PARAMETERS pp;
+    memset(&pp, 0, sizeof(pp));
+    pp.BackBufferWidth = 1280;
+    pp.BackBufferHeight = 720;
+    pp.BackBufferFormat = D3DFMT_X8R8G8B8;
+    pp.BackBufferCount = 1;
+    pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    pp.PresentationInterval = D3DPRESENT_INTERVAL_ONE;
+    IDirect3DDevice9 *device = 0;
+    d3d->CreateDevice(0, D3DDEVTYPE_HAL, 0, D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &device);
+    IDirect3DTexture9 *screen = 0;
+    device->CreateTexture(k_width, k_height, 1, 0, D3DFMT_LIN_A8R8G8B8, 0, &screen, 0);
+    IDirect3DVertexShader9 *vs = 0;
+    IDirect3DPixelShader9 *ps = 0;
+    device->CreateVertexShader((const DWORD *)g_vertex_shader, &vs);
+    device->CreatePixelShader((const DWORD *)g_pixel_shader, &ps);
+    const D3DVERTEXELEMENT9 elements[] = {
+        {0, 0, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
+        {0, 8, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},
+        D3DDECL_END()};
+    IDirect3DVertexDeclaration9 *declaration = 0;
+    device->CreateVertexDeclaration(elements, &declaration);
+    const s_vertex quad[4] = {{-1, 1, 0, 0}, {1, 1, 1, 0}, {-1, -1, 0, 1}, {1, -1, 1, 1}};
+
+    CreateThread(0, 0, scan, 0, 0, 0);
+    WORD previous = 0;
+    for (;;) {
+        // input: any controller, buttons on their press
+        WORD buttons = 0;
+        for (DWORD user = 0; user < 4; ++user) {
+            XINPUT_STATE state;
+            if (XInputGetState(user, &state) == ERROR_SUCCESS)
+                buttons |= state.Gamepad.wButtons;
+        }
+        WORD pressed = buttons & ~previous;
+        previous = buttons;
+        e_state state = g_state;
+        if (state == _choose) {
+            if (pressed & XINPUT_GAMEPAD_DPAD_DOWN && g_selected + 1 < g_source_count)
+                ++g_selected;
+            if (pressed & XINPUT_GAMEPAD_DPAD_UP && g_selected > 0)
+                --g_selected;
+            if (pressed & XINPUT_GAMEPAD_A)
+                g_state = _confirm;
+        } else if (state == _confirm) {
+            if (pressed & XINPUT_GAMEPAD_A) {
+                g_state = _installing;
+                CreateThread(0, 0, install, 0, 0, 0);
+            } else if (pressed & XINPUT_GAMEPAD_B) {
+                g_state = _choose;
+            }
+        } else if (state == _done && (pressed & XINPUT_GAMEPAD_A)) {
+            XLaunchNewImage(k_install_launch, 0);
+        }
+        if ((pressed & XINPUT_GAMEPAD_B) && (state == _choose || state == _no_source || state == _done || state == _failed))
+            XLaunchNewImage(XLAUNCH_KEYWORD_DEFAULT_APP, 0);
+
+        // compose the picture on the CPU, then stretch it over the screen
+        device->BlockUntilIdle();
+        D3DLOCKED_RECT locked;
+        screen->LockRect(0, &locked, 0, 0);
+        g_pixels = (DWORD *)locked.pBits;
+        g_pitch = locked.Pitch / 4;
+        draw();
+        screen->UnlockRect(0);
+        device->Clear(0, 0, D3DCLEAR_TARGET, 0, 1.0f, 0);
+        device->SetVertexDeclaration(declaration);
+        device->SetVertexShader(vs);
+        device->SetPixelShader(ps);
+        device->SetTexture(0, screen);
+        device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+        device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+        device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(s_vertex));
+        device->Present(0, 0, 0, 0);
+    }
+}

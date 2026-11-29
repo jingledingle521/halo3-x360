@@ -14,3 +14,6 @@ XHashMemoryUpdateSHA1Deprecated=x360_hash_update
 
 # Scripted input (src/x360_port_host.cpp, HALO3_INPUT_SCRIPT): the game's controller reads, with the script's presses added.
 XInputGetState=x360_input_get_state
+
+# Retail resource sections from the files the installer writes (src/x360_resources.cpp), else from the module.
+XGetModuleSection=x360_get_module_section

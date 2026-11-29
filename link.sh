@@ -75,8 +75,12 @@ printf '%s\n' '<?xml version="1.0"?>' '<xex>' '  <titleid id="0x4D5307E6"/>' '</
 rm -f out/default.xex
 # The retail XEX carries resource sections the game asks for by name at start-up (its SPA data and the Waves effect
 # presets). They are the user's own game data: taken from the unpacked retail image, never stored in this repository.
+# X360_RETAIL_RESOURCES=0 leaves them out: the distributable build, which the installer pairs with the files it copies
+# out of the owner's own default.xex (game:\x360\res, read by src/x360_resources.cpp). Dev builds keep them.
 SECTIONS=()
-while IFS= read -r line; do SECTIONS+=("/XEXSECTION:$line"); done < <($PY "$ROOT/tools/retail_resources.py" "$ROOT/retail/default.pe" "$BUILD/res" | tr -d '\015')
+if [ "${X360_RETAIL_RESOURCES:-1}" = 1 ]; then
+  while IFS= read -r line; do SECTIONS+=("/XEXSECTION:$line"); done < <($PY "$ROOT/tools/retail_resources.py" "$ROOT/retail/default.pe" "$BUILD/res" | tr -d '\015')
+fi
 "$XDK/bin/win32/imagexex.exe" "/IN:$L/pass2.exe" "/OUT:$BUILD/out/default.xex" "/CONFIG:$L/xex.xml" "${SECTIONS[@]}" > link/imagexex.log 2>&1 || { cat link/imagexex.log; exit 1; }
 echo "resource sections: ${#SECTIONS[@]}"
 ls -la out/default.xex
