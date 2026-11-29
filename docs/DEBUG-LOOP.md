@@ -7,7 +7,12 @@ about 2–3 minutes (65 s rebuild, about a minute in Xenia).
 ## 1. Rebuild (incremental, about 65 s)
 
     bash build.sh                # prepare, compile what changed, link, verify, package -> build/out/default.xex
-    FORCE=1 bash build.sh        # recompile everything (needed after a header change: headers are not tracked)
+    FORCE=1 bash build.sh        # recompile everything (rarely needed: headers are tracked, see below)
+
+Headers are tracked: every unit is compiled with `/showIncludes` and its header list kept in `build/obj/<unit>.obj.deps`;
+a unit rebuilds when its source, its flags or any header it read changed. A change to `shim/x360_clang_compat.h`
+(force-included everywhere) still rebuilds all 1090 units, about 8 minutes. Objects compiled before the tracking
+existed have no `.deps` and are compared with `shim/` only until their next compile.
 
 Where the time goes (no-change rebuild): prepare 5 s, unit check 1 s, extra sources 9 s, trial link 19 s,
 gen.py + final link 25 s, verify and package 2 s.
@@ -91,6 +96,13 @@ as the same gap in every tile; index counts identify it (the main menu sky dome 
   orientation scratch buffer, 8 bytes off, made root node matrices garbage: sky culled, menu smeared, physics fed
   garbage). `shim/x360_clang_compat.h` now maps both to the XDK's unaligned forms. `tools/align_check.py` lists named
   data that retail kept aligned and this link does not.
+- **The compiler does it too.** The XDK's 2012 compiler forwards an inlined `memcpy` into vector-typed storage into
+  `lvx128` loads from the source, assuming the destination's alignment (the motion blur read the player view's
+  projection matrices 4 and 8 bytes off). The compat header makes `memcpy` a real call (`#pragma function(memcpy)`).
+- **Finding every case:** the patched Xenia's `--log_misaligned_vmx=true` (patch `misalign.py`) logs each guest lvx/stvx
+  whose address is not 16-byte aligned, with its guest address; `tools/misaligned_report.py <xenia.log> ours|retail`
+  names them. Retail's own list (XMemCpy, CopyMisalignedCachelines, D3DXMatrix*) is deliberate round-down use; any
+  other function in ours is a bug. Run it with `XENIA_LOG_LEVEL=1` (warnings) to keep the log small.
 - A frame that shows trails of earlier frames where something should be drawn: nothing is drawn there. Find the
   missing draws (section 4), then follow that object back through visibility with probes.
 

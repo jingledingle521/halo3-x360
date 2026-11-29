@@ -2,7 +2,7 @@
 # Build the Xbox 360 XEX from upstream/ plus this overlay.
 #   build.sh            prepare, compile every unit, link, verify, package -> build/out/default.xex
 #   build.sh compile    stop after compiling
-#   FORCE=1 build.sh    recompile every unit (needed after a header change: there is no header dependency tracking)
+#   FORCE=1 build.sh    recompile every unit (headers are tracked: a unit rebuilds when a header it read changed)
 # Environment: XDK_DIR (default E:/xdk360/XDK), JOBS (default: all cores), PYTHON (default python).
 set -e
 export MSYS_NO_PATHCONV=1
@@ -22,7 +22,7 @@ find tu -name '*.cpp' | sort > "$BUILD/units.txt"
 # Which objects are up to date is decided in one process (tools/stale_units.py, compile-unit.sh's rule); only the stale
 # units go through compile-unit.sh.
 $PY "$ROOT/tools/stale_units.py" "$BUILD/units.txt" "$BUILD/results.txt" "$BUILD/stale.txt"
-xargs -P "${JOBS:-$(nproc)}" -I{} bash "$ROOT/compile-unit.sh" {} < "$BUILD/stale.txt" >> "$BUILD/results.txt" 2>&1 || true
+X360_STALE_CHECKED=1 xargs -P "${JOBS:-$(nproc)}" -I{} bash "$ROOT/compile-unit.sh" {} < "$BUILD/stale.txt" >> "$BUILD/results.txt" 2>&1 || true
 ok=$(grep -c '^OK' "$BUILD/results.txt" || true)
 skip=$(grep -c '^SKIP' "$BUILD/results.txt" || true)
 fail=$(grep -c '^FAIL' "$BUILD/results.txt" || true)
@@ -40,6 +40,7 @@ fi
 # keeps the C names its callers use.
 [ -n "$FORCE" ] && rm -f "$BUILD"/xobj/*.obj
 : > "$BUILD/xobj.list"
+SHIM_NEWEST="$(ls -t "$ROOT"/shim/*.h | head -1)"
 compile_extra() {  # <source relative to upstream/ or absolute> <flags>
   local src="$1" flags="$2" name input real
   name="$(echo "$src" | sed 's#^.*/halo3-x360/##; s#[/:]#__#g; s#\.[a-z]*$##')"
@@ -48,8 +49,10 @@ compile_extra() {  # <source relative to upstream/ or absolute> <flags>
   [ -f "$BUILD/override/$src" ] && input="$BUILD/override/$src"
   real="$input"
   case "$real" in [A-Za-z]:*) ;; *) real="$ROOT/upstream/$real";; esac
-  # Up to date: the object is newer than its source and was built with the same flags (no header tracking: FORCE=1).
-  if [ -z "$FORCE" ] && [ "$BUILD/xobj/$name.obj" -nt "$real" ] && [ "$(cat "$BUILD/xobj/$name.obj.recipe" 2>/dev/null)" = "$flags" ]; then
+  # Up to date: the object is newer than its source and than shim/'s headers (the compat header is force-included),
+  # and was built with the same flags. Other headers are not tracked for these few sources: FORCE=1 after changing one.
+  if [ -z "$FORCE" ] && [ "$BUILD/xobj/$name.obj" -nt "$real" ] && [ "$BUILD/xobj/$name.obj" -nt "$SHIM_NEWEST" ] \
+     && [ "$(cat "$BUILD/xobj/$name.obj.recipe" 2>/dev/null)" = "$flags" ]; then
     return 0
   fi
   rm -f "$BUILD/xobj/$name.obj"

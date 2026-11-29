@@ -24,6 +24,43 @@ def read_lines(path):
         return []
 
 
+_mtimes = {}
+
+
+def mtime(path):
+    """A file's modification time, cached (units share most headers); a missing file counts as changed now."""
+    t = _mtimes.get(path)
+    if t is None:
+        try:
+            t = os.path.getmtime(path)
+        except OSError:
+            t = float("inf")
+        _mtimes[path] = t
+    return t
+
+
+def shim_time():
+    """The newest header in shim/ (x360_clang_compat.h is force-included into every unit)."""
+    shim = os.path.join(ROOT, "shim")
+    return max([mtime(os.path.join(shim, n)) for n in os.listdir(shim) if n.endswith(".h")] or [0.0])
+
+
+def headers_time(obj):
+    """The newest of the headers the unit read when it was last compiled (<obj>.deps, from cl /showIncludes, written
+    by compile-unit.sh). An object built before the deps were recorded is compared with shim/ only."""
+    try:
+        with open(obj + ".deps", encoding="utf-8", errors="replace") as f:
+            deps = [l.strip() for l in f if l.strip()]
+    except OSError:
+        return shim_time()
+    newest = 0.0
+    for path in deps:
+        if not os.path.isabs(path):
+            path = os.path.join(REPO, path)
+        newest = max(newest, mtime(os.path.normcase(os.path.normpath(path))))
+    return newest
+
+
 def main():
     units_path, results_path, stale_path = sys.argv[1:4]
     units = [u.rstrip("\r") for u in read_lines(units_path) if u.strip()]
@@ -68,7 +105,8 @@ def main():
                 built = f.read()
         except OSError:
             built = None
-        if os.path.getmtime(obj) > os.path.getmtime(src) and built == recipe:
+        obj_time = os.path.getmtime(obj)
+        if obj_time > os.path.getmtime(src) and built == recipe and obj_time > headers_time(obj):
             results.append("OK " + unit)
         else:
             stale.append(unit)
@@ -77,7 +115,8 @@ def main():
     wanted = set(units)
     for entry in os.listdir(obj_dir) if os.path.isdir(obj_dir) else []:
         if entry.endswith(".obj") and "tu/" + entry[:-4].replace("__", "/", 1) + ".cpp" not in wanted:
-            for path in (os.path.join(obj_dir, entry), os.path.join(obj_dir, entry + ".recipe")):
+            for path in (os.path.join(obj_dir, entry), os.path.join(obj_dir, entry + ".recipe"),
+                         os.path.join(obj_dir, entry + ".deps")):
                 if os.path.exists(path):
                     os.remove(path)
     with open(results_path, "w", encoding="utf-8", newline="\n") as f:
