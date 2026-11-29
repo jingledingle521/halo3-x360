@@ -52,16 +52,22 @@ static bool god_read_block(s_god *god, unsigned block, unsigned within, void *ou
     return fseek(god->file, (long)(offset + within), SEEK_SET) == 0 && fread(out, 1, size, god->file) == size;
 }
 
-// Reads from the disc partition at byte `offset` (a sector times 2048 for anything a directory points at).
+// Reads from the disc partition at byte `offset` (a sector times 2048 for anything a directory points at). Data blocks
+// are contiguous in a data file between two hash blocks (204 of them, 816 KB), so each read takes as much of such a
+// run as it can: reading block by block left the console's hard drive seeking (about 1.25 MB/s on the first install).
 static bool god_read(s_god *god, unsigned long long offset, void *out, unsigned size)
 {
     unsigned char *dst = (unsigned char *)out;
     while (size) {
         unsigned long long block = offset / k_god_block;
-        unsigned within = (unsigned)(offset % k_god_block), take = k_god_block - within;
-        if (take > size)
-            take = size;
-        if (block + 1 < god->start_block || !god_read_block(god, (unsigned)(block - god->start_block + 1), within, dst, take))
+        unsigned within = (unsigned)(offset % k_god_block);
+        if (block + 1 < god->start_block)
+            return false;
+        unsigned volume_block = (unsigned)(block - god->start_block + 1);
+        unsigned in_group = (volume_block % k_god_blocks_per_file) % k_god_blocks_per_group;
+        unsigned long long run = (unsigned long long)(k_god_blocks_per_group - in_group) * k_god_block - within;
+        unsigned take = run < size ? (unsigned)run : size;
+        if (!god_read_block(god, volume_block, within, dst, take))
             return false;
         dst += take;
         offset += take;
