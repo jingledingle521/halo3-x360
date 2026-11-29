@@ -221,6 +221,39 @@ if CONFIG == "portable":
                 return m.group(0)
             texts[rel] = STATIC_AFTER_EXTERN.sub(unstatic, text)
 
+# Retail addresses written as numbers in a pointer cast, `(T *)0x8273d318`: in the retail image they point at that
+# datum or function; in this image something else sits there. Each becomes a symbol, x360_retail_<address>, which
+# tools/gen.py resolves by what the retail image has at that address (found in Xenia: object_type_definitions[]
+# pointed into this image's own data, and the type list built from it looped).
+RETAIL_LITERAL = re.compile(r"\(\s*((?:const\s+)?[A-Za-z_][\w:<>]*(?:\s+const)?\s*\*+)\s*\)\s*0x(8[23][0-9a-fA-F]{6})\b")
+retail_literals = 0
+if CONFIG == "portable":
+    for base, _, files in os.walk(os.path.join(REPO, "tu")):
+        for name in files:
+            if not name.endswith(".cpp"):
+                continue
+            rel = os.path.relpath(os.path.join(base, name), REPO).replace("\\", "/")
+            text = texts.get(rel)
+            if text is None:
+                raw = open(os.path.join(REPO, rel), encoding="latin-1").read()
+                if not RETAIL_LITERAL.search(raw):
+                    continue
+                text = load(rel)
+            used = []
+
+            def symbol(m):
+                global retail_literals
+                address = m.group(2).lower()
+                if address not in used:
+                    used.append(address)
+                retail_literals += 1
+                return "((%s)&x360_retail_%s)" % (m.group(1), address)
+            text = RETAIL_LITERAL.sub(symbol, text)
+            if used:
+                decl = "".join('extern "C" char x360_retail_%s[];\n' % a for a in used)
+                text = "// x360 portable: retail addresses as symbols (tools/gen.py resolves them)\n" + decl + text
+            texts[rel] = text
+
 # The portable branches are written for clang; the XDK compiler (2012) has no constexpr and no defaulted functions.
 # Constructors lose constexpr (they run at dynamic initialization instead of compile time: same values, before
 # main) and `T() = default;` becomes an empty constructor. Anything else C++11 is a unit edit.
@@ -294,6 +327,6 @@ if problems:
     sys.exit(1)
 if CONFIG == "portable":
     print("prepare: portable configuration: %d files, %d guards switched to the portable branch, %d console branches kept, "
-          "%d statics made external, %d upstream headers" % (len(texts), portable_switched, portable_kept, static_extern, copied))
+          "%d statics made external, %d retail address literals made symbols, %d upstream headers" % (len(texts), portable_switched, portable_kept, static_extern, retail_literals, copied))
 else:
     print("prepare: %d units changed (%d guards switched on), %d upstream headers" % (len(texts), enabled, copied))

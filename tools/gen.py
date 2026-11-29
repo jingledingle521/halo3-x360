@@ -528,7 +528,39 @@ if PORTABLE:
         for pool, lo, hi in pools:
             if lo <= rva < hi and all(k == "w" for k, _ in layout):
                 in_pool[n] = (pool, rva - lo)
+    # Retail addresses the source writes as numbers (`(T *)0x8273d318`) are symbols in the portable configuration
+    # (tools/prepare.py: x360_retail_<address>). Each is what the retail image had there: the function or the variable
+    # of that name in this link, a fill datum, or an offset in a relocatable copy of the retail read-only, initialized
+    # or zero-initialized data.
+    LITERAL = re.compile(r"x360_retail_([0-9a-f]{8})$")
+    literal_at = {}     # name -> (section key, offset); keys: ("datum", name) ("pool", name) ("data",) ("bss",)
+    literal_alias = {}  # name -> symbol
+    data_lo, data_init = image_data[0], image_data[0] + image_data[2]
+    bss_hi = image_data[0] + image_data[1]
+    bss_need = 0
+    for n in [x for x in zero_unknown if LITERAL.match(x)]:
+        t = int(LITERAL.match(n).group(1), 16) - BASE
+        linked = [c for c in candidates(t) if c in linkable]
+        if in_text(t):
+            literal_alias[n] = function_symbol(t, n)
+        elif linked:
+            literal_alias[n] = linked[0]
+        else:
+            holder = next(((dn, drva) for dn, drva, dl in spec_datums if drva <= t < drva + sizes[dn] and dn not in linkable), None)
+            if holder:
+                literal_at[n] = (("datum", holder[0]), t - holder[1])
+            elif any(lo <= t < hi for _, lo, hi in pools):
+                pool, lo, hi = next(pl for pl in pools if pl[1] <= t < pl[2])
+                literal_at[n] = (("pool", pool), t - lo)
+            elif data_lo <= t < data_init:
+                literal_at[n] = (("data",), t - data_lo)
+            elif data_init <= t < bss_hi:
+                literal_at[n] = (("bss",), t - data_init)
+                bss_need = max(bss_need, t - data_init + 0x1000)
+            else:
+                notes.append("%s: retail address outside the image's data; zeroed storage" % n)
     wanted = [n for n in zero_unknown if n in by_name or n in in_pool]
+    wanted += [k[1] for k, _ in literal_at.values() if k[0] == "datum" and k[1] not in wanted]
     queue = list(wanted)
     filled = set()
     pools_used = set()
@@ -596,12 +628,17 @@ if PORTABLE:
         fill_bytes[n] = body
         fill_relocs[n] = rel
 
+    datum_sections = {}
+    for _, (k, _o) in literal_at.items():
+        if k[0] == "pool":
+            pools_used.add(k[1])
     for n in sorted(fill_bytes):
         rva = by_name[n][0]
         sec = obj.section(".rdata" if in_rdata(rva) and not fill_relocs[n] else ".data",
                           coff.RDATA_FLAGS if in_rdata(rva) and not fill_relocs[n] else coff.DATA_FLAGS,
                           bytes(fill_bytes[n]), align=16)
         obj.define(n, sec, 0)
+        datum_sections[n] = sec
         for off, sym in fill_relocs[n]:
             sec.reloc(off, sym, coff.ADDR32)
         manifest.append(("fill", n, "0x%06x" % rva, len(fill_bytes[n]), "retail contents (port/probe/fill)"))
@@ -611,12 +648,45 @@ if PORTABLE:
             continue
         sec = obj.section(".rdata", coff.RDATA_FLAGS, bytes(image[lo:hi]), align=16)
         obj.define(pool, sec, 0)
+        datum_sections[pool] = sec
         for n, (pl, off) in in_pool.items():
             if pl == pool and n not in linkable:
                 obj.define(n, sec, off)
                 filled.add(n)
         manifest.append(("pool", pool, "0x%06x" % lo, hi - lo, "retail read-only words, constant-pool names inside"))
         portable_fill += 1
+    # the retail initialized data, relocatable: code pointers to this build's functions; zero-initialized data as zeros
+    if any(k[0] == "data" for k, _ in literal_at.values()):
+        body = bytearray(image[data_lo:data_init])
+        sec = obj.section(".data", coff.DATA_FLAGS, bytes(body), align=16)
+        obj.define("x360_retail_data_block", sec, 0)
+        n_code = 0
+        for off in range(0, len(body) - 3, 4):
+            t = be32(data_lo + off) - BASE
+            if in_text(t) and t in function_starts:
+                sec.reloc(off, function_symbol(t, "retail .data 0x%06x" % (data_lo + off)), coff.ADDR32)
+                struct.pack_into(">I", body, off, 0)
+                n_code += 1
+        sec.data = bytes(body)
+        datum_sections[("data",)] = sec
+        manifest.append(("block", "x360_retail_data_block", "0x%06x" % data_lo, len(body), "retail initialized data, %d code pointers relocated" % n_code))
+    if bss_need:
+        sec = obj.section(".bss", coff.BSS_FLAGS, b"", size=bss_need, align=16)
+        obj.define("x360_retail_bss_block", sec, 0)
+        datum_sections[("bss",)] = sec
+        manifest.append(("block", "x360_retail_bss_block", "0x%06x" % data_init, bss_need, "zeroed, for retail zero-initialized addresses"))
+    for n, (k, off) in literal_at.items():
+        sec = datum_sections.get(k if k[0] in ("data", "bss") else k[1])
+        if sec is None:
+            notes.append("%s: no section for %r; zeroed storage" % (n, k))
+            continue
+        obj.define(n, sec, off)
+        filled.add(n)
+        manifest.append(("literal", n, "-", 0, "%s+0x%x" % ("/".join(k), off)))
+    for n, sym in literal_alias.items():
+        aliases[n] = sym
+        filled.add(n)
+        manifest.append(("literal", n, "-", 0, "= " + sym))
     zero_unknown = [n for n in zero_unknown if n not in filled]
     print("portable fill: %d datums and pools from the retail image (port/probe/fill), %d names left zero"
           % (portable_fill, len(zero_unknown)))
@@ -685,7 +755,7 @@ sec_text.data, sec_text.size = bytes(code), len(code)
 sec_str.data, sec_str.size = bytes(strings), len(strings)
 
 for a, t in sorted(aliases.items()):
-    if a in undefined_set and a not in data_names and (t in linkable or t in data_names or t in zero_unknown):
+    if a in undefined_set and a not in data_names and (t in linkable or t in data_names or t in zero_unknown or t in stubs):
         obj.directive("/alternatename:%s=%s" % (a, t))
         manifest.append(("alias", a, "-", 0, "= " + t))
 
