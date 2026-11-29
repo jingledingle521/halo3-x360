@@ -217,7 +217,7 @@ if CONFIG == "portable":
                 global static_extern
                 if m.group(2) in extern_names:
                     static_extern += 1
-                    return m.group(1) + m.group(2) + m.group(3) + " // x360 portable: was static (declared extern in a header)"
+                    return "/* x360 portable: was static (declared extern in a header) */ " + m.group(1) + m.group(2) + m.group(3)
                 return m.group(0)
             texts[rel] = STATIC_AFTER_EXTERN.sub(unstatic, text)
 

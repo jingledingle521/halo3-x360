@@ -204,6 +204,21 @@ for path in sorted(glob.glob(os.path.join(REPO, "port/probe/fill/*.spec"))):
 alias_path = os.path.join(REPO, "port/probe/fill/aliases.ld")
 for m in re.finditer(r'"([^"]+)"\s*=\s*"([^"]+)"\s*;', open(alias_path, encoding="latin-1").read()):
     aliases[m.group(1).replace("!", "@")] = m.group(2).replace("!", "@")
+# The units' own symbol aliases: the PC build gives C-callable names to C++ class members with assembler `.set`
+# directives (clang only; e.g. g_rasterizer_device = c_rasterizer::g_device). The same pairs, as alternate names.
+SET_ALIAS = re.compile(r'"\.set "\s*_CRT_STRINGIZE\(__USER_LABEL_PREFIX__\)\s*"(\w+),\s*"')
+for unit_path in glob.glob(os.path.join(REPO, "tu", "**", "*.cpp"), recursive=True):
+    text = open(unit_path, encoding="latin-1").read()
+    if ".set " not in text:
+        continue
+    starts = [m for m in SET_ALIAS.finditer(text)]
+    for i, m in enumerate(starts):
+        end = starts[i + 1].start() if i + 1 < len(starts) else len(text)
+        chunk = text[m.end():end].split(".globl", 1)[0]
+        targets = re.findall(r'\\"([^"\\]+)\\"', chunk)
+        targets = [t for t in targets if "@@0PE" not in t and "@@2PE" not in t] or targets   # the 32-bit spelling
+        if targets:
+            aliases.setdefault(m.group(1), targets[-1])
 # This build's own alternate names (aliases.txt), for functions the installed XDK provides under another name.
 for line in open(os.path.join(ROOT, "aliases.txt"), encoding="utf-8"):
     line = line.split("#")[0].strip()
