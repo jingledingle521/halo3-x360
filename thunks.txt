@@ -11,3 +11,6 @@ XHashMemoryUpdate=x360_hash_update
 XHashMemoryEnd=XHashMemoryEndSHA1Deprecated
 # Diagnostics: every hash update goes through src/x360_host.cpp, which reports unmapped memory instead of crashing.
 XHashMemoryUpdateSHA1Deprecated=x360_hash_update
+
+# Scripted input (src/x360_port_host.cpp, HALO3_INPUT_SCRIPT): the game's controller reads, with the script's presses added.
+XInputGetState=x360_input_get_state
