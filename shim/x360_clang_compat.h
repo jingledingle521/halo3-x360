@@ -176,5 +176,12 @@ static __forceinline void x360_vector_store16(__vector4 value, void *address)
 }
 #define __lvx(base, offset) x360_vector_load16((const char *)(base) + (offset))
 #define __stvx(value, base, offset) x360_vector_store16((value), (char *)(base) + (offset))
+// The same trap from the compiler: an inlined memcpy into vector-typed storage (XMMATRIX, __vector4) is forwarded into
+// the vector code that reads it, as lvx128 from the source with the destination's alignment assumed. The 2007 compiler
+// retail was built with did not; the player view's projection matrices (offsets 0x104 and 0x668, not 16-byte aligned)
+// were read 4 and 8 bytes off by c_screen_postprocess::postprocess_player_view (the motion blur's smear) and the
+// lightmap shadow camera. A real call (the CRT's memcpy handles any alignment) keeps the copy a copy. Found with the
+// patched Xenia's --log_misaligned_vmx and tools/misaligned_report.py (docs/DEBUG-LOOP.md).
+#pragma function(memcpy)
 
 #endif
