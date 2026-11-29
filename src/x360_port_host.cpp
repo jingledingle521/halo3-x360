@@ -52,3 +52,23 @@ long port_achievements_earned_gamerscore(long user_index)
 }
 
 }
+
+// ---- restricted memory mirror copies ----------------------------------------------------------------------------
+// The game copies its restricted memory regions (the game state mirrored between the main and render threads) in
+// 128-byte blocks: `size` is a multiple of 128 and the buffers do not overlap. Retail used the XDK's cache-line copy
+// loops; the PC port uses memcpy (port/sdk/kernel/xapi_system.c). The console takes the XDK's 128-byte copy when both
+// sides are 128-byte aligned.
+extern "C" int restricted_memory_copy_aligned_blocks(void *destination, const void *source, unsigned int size)
+{
+    if ((((unsigned)destination | (unsigned)source) & 127) == 0)
+        XMemCpy128(destination, source, size);
+    else
+        memcpy(destination, source, size);
+    return 0;
+}
+
+extern "C" int restricted_memory_copy_unaligned_blocks(void *destination, const void *source, unsigned int size)
+{
+    memcpy(destination, source, size);
+    return 0;
+}
