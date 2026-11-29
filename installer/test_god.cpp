@@ -52,7 +52,7 @@ int main(int argc, char **argv)
         size = f.size;
     }
     FILE *out = fopen(argv[3], "wb");
-    static unsigned char buffer[1 << 20];
+    static unsigned char buffer[8 << 20];
     bool ok = out && god_copy_file(&god, sector, size, out, buffer, sizeof(buffer), 0, 0);
     if (out)
         fclose(out);

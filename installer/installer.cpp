@@ -258,7 +258,7 @@ static DWORD WINAPI scan(LPVOID)
 }
 
 // ---- install ---------------------------------------------------------------------------------------------------
-static unsigned char g_copy_buffer[1 << 20];
+static unsigned char g_copy_buffer[8 << 20];   // large pieces: the source and the copy share the hard drive
 
 static bool skip_entry(const char *name, int depth)
 {

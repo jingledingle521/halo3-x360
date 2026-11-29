@@ -64,11 +64,50 @@ static bool god_read(s_god *god, unsigned long long offset, void *out, unsigned 
         if (block + 1 < god->start_block)
             return false;
         unsigned volume_block = (unsigned)(block - god->start_block + 1);
-        unsigned in_group = (volume_block % k_god_blocks_per_file) % k_god_blocks_per_group;
-        unsigned long long run = (unsigned long long)(k_god_blocks_per_group - in_group) * k_god_block - within;
-        unsigned take = run < size ? (unsigned)run : size;
-        if (!god_read_block(god, volume_block, within, dst, take))
-            return false;
+        unsigned m = volume_block % k_god_blocks_per_file;
+        unsigned in_group = m % k_god_blocks_per_group;
+        // Large reads go through the hash blocks too: one read of the data file's span, the hash blocks dropped in
+        // memory. Up to the end of this data file and of the scratch buffer.
+        static unsigned char scratch[k_god_block * 2100];   // 2048 data blocks (8 MB) and the hash blocks among them
+        unsigned blocks_wanted = (within + size + k_god_block - 1) / k_god_block;
+        unsigned blocks_left_in_file = k_god_blocks_per_file - m;
+        unsigned blocks = blocks_wanted < blocks_left_in_file ? blocks_wanted : blocks_left_in_file;
+        if (blocks > 2048)
+            blocks = 2048;
+        unsigned take;
+        if (blocks > k_god_blocks_per_group - in_group) {
+            unsigned last = volume_block + blocks - 1;
+            unsigned first_raw = 2 + (m / k_god_blocks_per_group) * (k_god_blocks_per_group + 1) + in_group;
+            unsigned last_m = last % k_god_blocks_per_file;
+            unsigned last_raw = 2 + (last_m / k_god_blocks_per_group) * (k_god_blocks_per_group + 1) + last_m % k_god_blocks_per_group;
+            unsigned raw_blocks = last_raw - first_raw + 1;
+            // god_read_block positions at the first data block; read the whole span from there
+            if (!god_read_block(god, volume_block, 0, scratch, raw_blocks * k_god_block))
+                return false;
+            take = blocks * k_god_block - within;
+            if (take > size)
+                take = size;
+            // gather: walk the span, skipping each level-0 hash block that follows a full group
+            unsigned copied = 0, raw = 0, data_index = in_group, skip = within;
+            while (copied < take) {
+                unsigned piece = k_god_block - skip;
+                if (piece > take - copied)
+                    piece = take - copied;
+                memcpy(dst + copied, scratch + raw * k_god_block + skip, piece);
+                copied += piece;
+                skip = 0;
+                ++raw;
+                if (++data_index == k_god_blocks_per_group) {
+                    data_index = 0;
+                    ++raw;   // the hash block before the next group
+                }
+            }
+        } else {
+            unsigned long long run = (unsigned long long)(k_god_blocks_per_group - in_group) * k_god_block - within;
+            take = run < size ? (unsigned)run : size;
+            if (!god_read_block(god, volume_block, within, dst, take))
+                return false;
+        }
         dst += take;
         offset += take;
         size -= take;
