@@ -34,6 +34,9 @@
         "count": 1,
         "replace": "#if 1\\1\nvoid *&sound_xaudio_waves_procedure_slot(unsigned int index);"
       }
+    ],
+    "configs": [
+      "retail"
     ]
   },
   {
@@ -137,6 +140,9 @@
         "count": 1,
         "replace": "\\1#if 1"
       }
+    ],
+    "configs": [
+      "retail"
     ]
   },
   {
@@ -148,6 +154,9 @@
         "count": 1,
         "replace": "\\1#if 1"
       }
+    ],
+    "configs": [
+      "retail"
     ]
   },
   {
@@ -159,6 +168,9 @@
         "count": 1,
         "replace": "#if 0\\1"
       }
+    ],
+    "configs": [
+      "retail"
     ]
   },
   {
@@ -170,6 +182,9 @@
         "count": 1,
         "replace": "#if 1\\1\nvoid *&sound_xaudio_waves_procedure_slot(unsigned int index);"
       }
+    ],
+    "configs": [
+      "retail"
     ]
   },
   {
@@ -185,6 +200,117 @@
         "find": "__attribute__((constructor)) static void asynchronous_io_arena_initialize(void)",
         "count": 1,
         "replace": "#if defined(_XBOX) && !defined(__clang__)\nstatic void asynchronous_io_arena_initialize(void);\nstatic int x360_asynchronous_io_arena_initialized = (asynchronous_io_arena_initialize(), 1);\nstatic void asynchronous_io_arena_initialize(void)\n#else\n__attribute__((constructor)) static void asynchronous_io_arena_initialize(void)\n#endif"
+      }
+    ],
+    "configs": [
+      "retail"
+    ]
+  },
+  {
+    "unit": "tu/blamlibxbox/cache_file_bulk_reader.cpp",
+    "configs": [
+      "portable"
+    ],
+    "why": "The asynchronous I/O arena's completion port is created by an __attribute__((constructor)) function, which the XDK compiler does not have: run it from a C++ dynamic initializer instead (without the port no paged read completes; found in Xenia).",
+    "edits": [
+      {
+        "find": "__attribute__((constructor)) static void asynchronous_io_arena_initialize(void)",
+        "count": 1,
+        "replace": "static void asynchronous_io_arena_initialize(void);\nstatic int x360_asynchronous_io_arena_initialized = (asynchronous_io_arena_initialize(), 1);\nstatic void asynchronous_io_arena_initialize(void)"
+      }
+    ]
+  },
+  {
+    "unit": "include/ai/ai_debug_throttled_global.h",
+    "configs": [
+      "portable"
+    ],
+    "why": "No brace-initialized bases in the XDK compiler: the same two members, set in the constructor body.",
+    "edits": [
+      {
+        "find": "    explicit s_ai_debug_throttled_global(bool *throttled) :\n        hs_global_external{ _hs_type_boolean, throttled }\n    {\n    }",
+        "count": 1,
+        "replace": "    explicit s_ai_debug_throttled_global(bool *throttled)\n    {\n        type = _hs_type_boolean;\n        value = throttled;\n    }"
+      }
+    ]
+  },
+  {
+    "unit": "include/main/main.h",
+    "configs": [
+      "portable"
+    ],
+    "why": "main_halt.h declares the function __declspec(noreturn); the XDK compiler rejects a second declaration without it.",
+    "edits": [
+      {
+        "find": "\nvoid main_halt_and_display_errors();",
+        "count": 1,
+        "replace": "\n__declspec(noreturn) void main_halt_and_display_errors();"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/network_session_interface.cpp",
+    "configs": [
+      "portable"
+    ],
+    "why": "The slot view is a second name for the session interface globals (__attribute__((alias)), which the XDK compiler does not have); aliases.txt gives the name instead.",
+    "edits": [
+      {
+        "find": "#if defined(_MSC_VER)\n__attribute__((alias(\"?g_network_session_interface_globals@@3Unetwork_session_interface_globals@@A\")))\n#else\n__attribute__((alias(\"g_network_session_interface_globals\")))\n#endif\n",
+        "count": 1,
+        "replace": ""
+      }
+    ]
+  },
+  {
+    "unit": "tu/blamlibxbox/state_variable_filter_effect.cpp",
+    "configs": [
+      "portable"
+    ],
+    "why": "std::_String_base (XDK 6130 C++ library) does not exist in this XDK's library; its two throw helpers are free functions there.",
+    "edits": [
+      {
+        "find": "std::_String_base::_Xran()",
+        "count": 2,
+        "replace": "std::_Xout_of_range(\"invalid string position\")"
+      },
+      {
+        "find": "std::_String_base::_Xlen()",
+        "count": 1,
+        "replace": "std::_Xlength_error(\"string too long\")"
+      }
+    ]
+  },
+  {
+    "unit": "tu/ailibxbox/ai.cpp",
+    "configs": [
+      "portable"
+    ],
+    "why": "Brace construction (C++11): the same constructor call with parentheses.",
+    "edits": [
+      {
+        "find": "s_ai_debug_throttled_global g_ai_debug_throttled_global{ &tls_actor_globals()->throttled };",
+        "count": 1,
+        "replace": "s_ai_debug_throttled_global g_ai_debug_throttled_global(&tls_actor_globals()->throttled);"
+      }
+    ]
+  },
+  {
+    "unit": "tu/graphicslibxbox/render_structure.cpp",
+    "configs": [
+      "portable"
+    ],
+    "why": "Braced temporaries (C++11): the same values through a named aggregate.",
+    "edits": [
+      {
+        "find": "sun_color = real_vector4d{{color.red, color.green, color.blue, 0.0f}};",
+        "count": 1,
+        "replace": "{ real_vector4d x360_value = {{color.red, color.green, color.blue, 0.0f}}; sun_color = x360_value; }"
+      },
+      {
+        "find": "sun_direction = real_vector4d{{direction.i, direction.j, direction.k, 0.0f}};",
+        "count": 1,
+        "replace": "{ real_vector4d x360_value = {{direction.i, direction.j, direction.k, 0.0f}}; sun_direction = x360_value; }"
       }
     ]
   }

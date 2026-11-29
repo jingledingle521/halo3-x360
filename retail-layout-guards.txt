@@ -16,3 +16,8 @@ tu/networkinglibxbox/network_globals.cpp|!const unsigned long *identifier_words 
 tu/networkinglibxbox/network_observer.cpp|// match: 0x3d8dc0: the five interfaces load off the
 tu/networkinglibxbox/network_session.cpp|// match: 0x3cc920: gateway, observer and manager load off the
 tu/networkinglibxbox/network_life_cycle.cpp|// match: 0x8c445c: these four pointers sit in the 0x828c4448..0x828c446c pool
+
+# The looping sound callback tables hold the retail functions' addresses as numbers (tools/raw_code_guards.py finds
+# such branches; this is the only one). Found in Xenia: the main menu's first looping sound called into the middle of
+# facial_animation_channel_compute_phoneme_weights and the main loop never returned from sound_render.
+tu/blamlibxbox/looping_sound_manager.cpp|static const looping_sound_tracker_constants k_looping_sound_trackers = {

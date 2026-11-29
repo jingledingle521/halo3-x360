@@ -89,6 +89,12 @@ d = SECTIONS[".data"][0]
 while be32(d) == 0 or in_text(be32(d) - BASE):
     d += 4
 D0, DI, D1 = d, SECTIONS[".data"][0] + SECTIONS[".data"][2], SECTIONS[".data"][0] + SECTIONS[".data"][1]
+# The portable configuration (docs/PORTABLE.md) compiles the branches written for any data layout: no retail data is
+# copied. Every name the source does not define is then a stub (functions) or zeroed storage (data), as in the PC port.
+PORTABLE = os.environ.get("X360_CONFIG", "portable") == "portable"
+if PORTABLE:
+    R1 = R0
+    D1 = DI = D0
 
 
 def in_r(rva):
@@ -439,6 +445,8 @@ if os.path.isfile(pads_path):
         f = line.split()
         if len(f) == 2 and f[0] in pads:
             pads[f[0]] = int(f[1], 0)
+if PORTABLE:
+    pads = {"rdata": 0, "data": 0, "text": 0}
 
 obj = coff.Coff()
 manifest = []
@@ -474,6 +482,129 @@ with open(os.path.join(out_dir, "anchors.txt"), "w", newline="\n") as f:
     f.write("x360_retail_rdata %08x\nx360_retail_data %08x\n" % (BASE + R0, BASE + D0))
 for rva, n in sorted(kept.items()):
     manifest.append(("kept", n, "0x%06x" % rva, 0, "the unit's own definition; contents differ from the retail image"))
+
+# ---- portable configuration: retail data the source does not define yet (upstream's port/probe/fill specs) ------
+# The PC port's running (probe) link defines these from the retail image with retailfill: each datum with its retail
+# contents, wherever the linker puts it, pointers relocated to the build's symbols; a `pool` is one block of the retail
+# read-only words with the word-only datums inside it named at their retail offsets. The console is big-endian, so the
+# words are the retail bytes as they are, and a vtable slot (`t`) is an ordinary function pointer.
+portable_fill = 0
+if PORTABLE:
+    image_rdata = SECTIONS[".rdata"]
+    image_data = SECTIONS[".data"]
+
+    def in_rdata(rva):
+        return image_rdata[0] <= rva < image_rdata[0] + image_rdata[1]
+
+    def in_datai(rva):
+        return image_data[0] <= rva < image_data[0] + image_data[2]
+
+    sizes = {n: sum(WIDTH[k] for k, _ in layout) for n, _, layout in spec_datums}
+    by_name = {n: (rva, layout) for n, rva, layout in spec_datums}
+    pools = []
+    for path in sorted(glob.glob(os.path.join(REPO, "port/probe/fill/*.spec"))):
+        for line in open(path, encoding="latin-1"):
+            f = line.split("#")[0].replace("!", "@").split()
+            if len(f) == 4 and f[0] == "pool":
+                lo, hi = int(f[2], 16), int(f[3], 16)
+                pools.append((f[1], lo - (BASE if lo >= BASE else 0), hi - (BASE if hi >= BASE else 0)))
+    in_pool = {}   # datum name -> (pool, offset): word-only datums inside a pool
+    for n, rva, layout in spec_datums:
+        for pool, lo, hi in pools:
+            if lo <= rva < hi and all(k == "w" for k, _ in layout):
+                in_pool[n] = (pool, rva - lo)
+    wanted = [n for n in zero_unknown if n in by_name or n in in_pool]
+    queue = list(wanted)
+    filled = set()
+    pools_used = set()
+    fill_relocs = {}   # name -> [(offset, symbol, displacement)]
+    fill_bytes = {}
+
+    def datum_at(t):
+        """(symbol, displacement) for a retail data address: a spec datum (or a pool) holding it, or a named datum
+        the link defines."""
+        for n, rva, layout in spec_datums:
+            if rva <= t < rva + sizes[n] and n not in linkable:
+                if n in in_pool:
+                    pool, off = in_pool[n]
+                    pools_used.add(pool)
+                    return pool, off + t - rva
+                if n not in filled and n not in queue:
+                    queue.append(n)
+                return n, t - rva
+        for n in candidates(t):
+            if n in linkable:
+                return n, 0
+        for pool, lo, hi in pools:
+            if lo <= t < hi:
+                pools_used.add(pool)
+                return pool, t - lo
+        return None
+
+    while queue:
+        n = queue.pop(0)
+        if n in filled or n in linkable:
+            continue
+        filled.add(n)
+        if n in in_pool:
+            pools_used.add(in_pool[n][0])
+            continue
+        rva, layout = by_name[n]
+        body = bytearray(image[rva:rva + sizes[n]])
+        rel = []
+        off = 0
+        for k, target in layout:
+            w = WIDTH[k]
+            if k == "z":
+                body[off] = 0
+            elif k in ("p", "a", "t") and w == 4:
+                v = be32(rva + off)
+                t = v - BASE
+                sym = None
+                if k == "t" and target:
+                    sym = (target, 0)
+                    if target not in linkable:
+                        stubs.setdefault(target, "named by a fill spec slot of %s" % n)
+                elif v == 0:
+                    pass
+                elif in_text(t):
+                    if t in function_starts or k != "a":
+                        sym = (function_symbol(t, n), 0)
+                elif in_rdata(t) or in_datai(t):
+                    sym = datum_at(t)
+                    if sym is None and k != "a":
+                        notes.append("%s+0x%x: retail pointer 0x%08x to unnamed data; left as it is" % (n, off, v))
+                if sym is not None:
+                    struct.pack_into(">I", body, off, sym[1] & 0xFFFFFFFF)
+                    rel.append((off, sym[0]))
+            off += w
+        fill_bytes[n] = body
+        fill_relocs[n] = rel
+
+    for n in sorted(fill_bytes):
+        rva = by_name[n][0]
+        sec = obj.section(".rdata" if in_rdata(rva) and not fill_relocs[n] else ".data",
+                          coff.RDATA_FLAGS if in_rdata(rva) and not fill_relocs[n] else coff.DATA_FLAGS,
+                          bytes(fill_bytes[n]), align=16)
+        obj.define(n, sec, 0)
+        for off, sym in fill_relocs[n]:
+            sec.reloc(off, sym, coff.ADDR32)
+        manifest.append(("fill", n, "0x%06x" % rva, len(fill_bytes[n]), "retail contents (port/probe/fill)"))
+        portable_fill += 1
+    for pool, lo, hi in pools:
+        if pool not in pools_used and not any(in_pool[n][0] == pool for n in filled if n in in_pool):
+            continue
+        sec = obj.section(".rdata", coff.RDATA_FLAGS, bytes(image[lo:hi]), align=16)
+        obj.define(pool, sec, 0)
+        for n, (pl, off) in in_pool.items():
+            if pl == pool and n not in linkable:
+                obj.define(n, sec, off)
+                filled.add(n)
+        manifest.append(("pool", pool, "0x%06x" % lo, hi - lo, "retail read-only words, constant-pool names inside"))
+        portable_fill += 1
+    zero_unknown = [n for n in zero_unknown if n not in filled]
+    print("portable fill: %d datums and pools from the retail image (port/probe/fill), %d names left zero"
+          % (portable_fill, len(zero_unknown)))
 
 bss_size = 0
 bss_syms = []

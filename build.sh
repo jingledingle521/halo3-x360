@@ -53,7 +53,7 @@ compile_extra() {  # <source relative to upstream/ or absolute> <flags>
          input="$BUILD/xsrc/$name.cpp";;
   esac
   "$TP/bin/win32/cl.exe" /nologo /c $flags /D_XBOX /DXBOX /DNDEBUG /I "$ROOT/shim" /I "$BUILD/shim-upstream" \
-    /I . /I include /I metadata/judge-inputs /I port/sdk /I "$(dirname "$src")" /I "$TP/include/xbox" /I "$XDK/include/xbox" \
+    /I . /I "$BUILD/override/include" /I include /I metadata/judge-inputs /I port/sdk /I "$(dirname "$src")" /I "$TP/include/xbox" /I "$XDK/include/xbox" \
     "/Fo$BUILD/xobj/$name.obj" "$input" > "$BUILD/log/x__$name.log" 2>&1 || { echo "FAILED $src"; grep -m8 error "$BUILD/log/x__$name.log"; return 1; }
 }
 HOST_FLAGS='/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h'

@@ -1,0 +1,22 @@
+# Audit hits (tools/portable_audit.py) read and left to the portable branch: the branch is about the data layout
+# or the compiler, not the host's byte order (or prepare.py does not rewrite that guard). path|<first line>
+
+tu/blamlibxbox/animation_codecs.cpp|namespace
+tu/blamlibxbox/font_cache.cpp|static const int k_font_cache_page_swap_codes[] =
+tu/blamlibxbox/font_group.cpp|// @address 0x746054 g_font_package_entry_swap_definition
+tu/blamlibxbox/font_group.cpp|static s_font_byte_swap_storage storage =
+tu/blamlibxbox/font_group.cpp|return &font_group_get_swap_storage()->package_entry;
+tu/blamlibxbox/font_group.cpp|element_type_t *type = &font_group_get_swap_storage()->package_header.type;
+tu/blamlibxbox/recorded_animation_initialize.cpp|// The four lists are the shipped .data at 0x8273e418 / 0x8273e4a8 / 0x8273e4c0 / 0x8273e4d8 (GAME-CHANGES F119);
+tu/blamlibxbox/scenario_map_variant.cpp|#include "cseries/byte_swapping.h"
+tu/blamlibxbox/scenario_map_variant.cpp|// The raw-data fields of a packed map variant (the world bounds, the two budgets, a variant object's parent identifier,
+include/cache/cache_file_byte_swap.h|return (long)__builtin_bswap32((unsigned long)checksum);
+include/networking/tools/network_blf.h|return __builtin_bswap32(value);
+include/shell/shell_xenon.h|unsigned long physical_memory : 1;
+tu/blamlibxbox/text_group.cpp|strings[index].string_id = (long)__builtin_bswap32((unsigned long)strings[index].string_id);
+include/math/random_math.h|#define random_seed_high_half(seed) (*(unsigned short *)(seed))
+include/rasterizer/rasterizer_globals.h|// The vertical blank rate exposed by the PC D3D device.
+tu/hkinternal/hkMoppSphereVirtualMachine.cpp|return *(const short *)&coordinate;
+tu/interfacelibxbox/user_interface_window_manager.cpp|static long s_last_ui_render_width = 0;
+tu/networkinglibxbox/network_life_cycle.cpp|// match: 0x8c445c: these four pointers sit in the 0x828c4448..0x828c446c pool
+include/cseries/minidump_writer.h|extern "C" unsigned __int64 __gregister_get(unsigned int reg);

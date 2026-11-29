@@ -1,0 +1,87 @@
+# Clang guards the portable configuration (docs/PORTABLE.md) leaves as the XDK compiler reads them: the branch
+# that is not the console's exists for little-endian hosts (bit-field order, byte swaps of big-endian data), and
+# the console is big-endian. Candidates: tools/portable_audit.py; each read by hand (2026-11-28).
+#   path|<first non-blank line after the guard>
+
+include/ai/pathfinding_geometry.h|struct
+include/cache/cache_file_bulk_reader_set_bits_types.h|struct {
+include/cache/cache_file_bulk_reader_slot_bits_types.h|struct {
+include/cache/cache_file_byte_swap.h|static __forceinline void cache_file_header_to_host(s_cache_file_header *)
+include/memory/bitstream.h|#define bitstream_load_word(data) (*(const unsigned __int64 *)(data))
+include/networking/tools/network_blf.h|return value;
+include/sound/sound_cache_file_gestalt.h|struct
+tu/blamlibxbox/bitmap_xenon_cache_builder.cpp|// The decoders below read texel memory with the PPC's big-endian loads (the u16 / u32 fields of the S3TC blocks,
+tu/blamlibxbox/bitmap_xenon_cache_builder.cpp|unsigned char host_element[16];
+tu/blamlibxbox/byte_swapping.cpp|#define BYTE_SWAP_HOST_IS_BIG_ENDIAN 1
+tu/blamlibxbox/multiplayer_game_hopper.cpp|// Served hopper files store FILETIMEs in Xbox byte order.
+tu/blamlibxbox/scenario_map_variant.cpp|packet->write_raw_data("world-bounds", &m_bounds, 192);
+tu/blamlibxbox/scenario_map_variant.cpp|packet->write_raw_data("variant-object-parent", &object->parent_object_identifier, 64);
+tu/blamlibxbox/scenario_map_variant.cpp|packet->write_raw_data("variant-object-quota", &quotas[quota_index], 96);
+tu/blamlibxbox/scenario_map_variant.cpp|scenario_map_variant_swap_bounds(&map_variant->m_bounds);
+tu/blamlibxbox/scenario_map_variant.cpp|scenario_map_variant_swap_object_identifier(&object->parent_object_identifier);
+tu/blamlibxbox/scenario_map_variant.cpp|scenario_map_variant_swap_quota(&map_variant->quotas[quota_index]);
+tu/blamlibxbox/sound_cache_file_definitions.cpp|// The flag bytes hold permutations 0..7 first. A big-endian host copies them into the high bytes and swaps;
+tu/blamlibxbox/sound_cache_file_definitions.cpp|flags = byte_swap_long(flags);
+tu/blamlibxbox/tag_resource_cache_paging.cpp|// A page tag_resource_page_table_new_page takes over from the relocation window was not read just now. It is either
+tu/blamlibxbox/text_group.cpp|// The string references are big-endian {string_id, offset} pairs on disc and the digest covers those
+tu/graphicslibxbox/render_method_submit.cpp|// match: 0x171508: reading the whole key_range word makes cl reload key_index (lhz 0x10(r6)) here
+tu/interfacelibxbox/gui_custom_bitmap_storage.cpp|// the chunk payload's size is big-endian file data, which a little-endian host must swap
+tu/networkinglibxbox/network_configuration.cpp|network_configuration_byte_swap(g_network_configuration);
+tu/networkinglibxbox/network_storage_cache.cpp|// the chunk payload's version and size are big-endian file data, which the Xbox loads natively;
+
+# Same fields in another order in the other branch (found by the same-fields-reordered check of
+# tools/portable_audit.py): bit-field and halfword layouts for little-endian hosts.
+include/ai/actor_datum.h|signed char rest : 6;
+include/ai/prop_ref_datum.h|signed char awareness : 4;
+include/game/game_results_statistic_shared_types.h|unsigned short value : 15;
+include/networking/simulation/simulation_event_definition.h|unsigned long reference_count : 7;
+include/phys/phys_chain_schema_types.h|unsigned short : 16;
+include/phys/phys_island.h|bool m_split_check_requested : 2;
+include/phys/phys_island.h|bool m_in_active_islands : 2;
+include/physics/bsp3d.h|__int64 front_child : 24;
+include/rasterizer/xenon/rasterizer_xenon_memory_request_types.h|unsigned long type : 6;
+include/simulation/game_interface/packed_value_types.h|unsigned int kind : 9;
+include/sound/sound_playback_controller_types.h|unsigned char synchronized_sound_count : 6;
+include/sound/sound_source_types.h|signed char current_spatialization : 4;
+include/structures/structure_portal_reference_types.h|short bsp_index : 6;
+include/text/font_cache_character_types.h|struct
+include/units/unit_definitions.h|unsigned short flags_high;
+tu/objectslibxbox/units.cpp|unsigned char type : 6;
+include/ai/pathfinding_geometry.h|unsigned short index0;
+
+# The portable branch belongs to the little-endian handling kept above, or only adds C++11 the XDK compiler lacks
+# where the console branch does not depend on the data layout.
+tu/blamlibxbox/main.cpp|c_minidump_file_output_secure upload;
+tu/networkinglibxbox/network_configuration.cpp|// The title server delivers the Xbox configuration layout in big-endian byte order.
+tu/blamlibxbox/tag_resource_cache_paging.cpp|verify = tag_resource_page_relocated_to_disc_order(&page);
+include/ai/pathfinding_geometry.h|typedef char hint_jump_data_sector_offset[(offsetof(hint_jump_data, sector_index) == 8) ? 1 : -1];
+
+# Constructors only clang needs, to brace-initialize the GPU shader tables at compile time; without them the types
+# stay aggregates and the XDK compiler brace-initializes the same tables.
+include/gpu_particle/constant_table_types.h|private:
+include/gpu_particle/shader_slot_types.h|// Brace-initializes the slot set of a statically defined shader.
+include/gpu_particle/shader_slot_types.h|s_gpu_shader() = default;
+include/gpu_particle/shader_slot_types.h|s_gpu_global_shader() = default;
+include/gpu_particle/common_gpu.h|constexpr common_gpu_vertex_buffer() : c_rasterizer_vertex_buffer(), xenon_buffer(), address(0), format(0), element_count(0), element_size(0) {}
+include/rasterizer/rasterizer_vertex_buffer.h|constexpr c_rasterizer_vertex_buffer() : m_declaration(0), m_vertex_stride(0), m_vertex_count(0), m_d3d_buffer() {}
+
+# Whole files (path|*): the GPU shader tables are brace-initialized aggregates in the console branches of their
+# headers and units, and constexpr constructors in the portable ones; the two must match, and only the console
+# form compiles with the XDK compiler. phys_chain_schema_types.h is all field-order pairs for little-endian hosts.
+include/gpu_particle/common_gpu.h|*
+include/gpu_particle/constant_table_types.h|*
+include/gpu_particle/gpu_buffer.h|*
+include/gpu_particle/light_volume_gpu_globals.h|*
+include/gpu_particle/shader_slot_types.h|*
+tu/blamlibxbox/effects.cpp|*
+tu/blamlibxbox/particle_system.cpp|*
+tu/graphicslibxbox/contrail_gpu.cpp|*
+tu/graphicslibxbox/light_volume_gpu.cpp|*
+tu/graphicslibxbox/particle_block.cpp|*
+include/phys/phys_chain_schema_types.h|*
+
+# Found by the audit's look at the comment above each guard.
+include/items/projectile_definitions.h|struct { unsigned short targeting_flags_upper; unsigned short targeting_flags_lower; };
+include/phys/phys_schema.h|#define PHYS_SCHEMA_TAG_OFFSET 3
+include/items/projectile_definitions.h|*
+include/phys/phys_shift_solver_results_schema.h|*

@@ -14,3 +14,6 @@ pix_add_named_counter=PIXAddNamedCounter
 # 0x582760: tests the top bit of the allocation attributes and tail-calls one of two size functions (physical or
 # heap memory). Taken to be XMemSizeDefault from that shape and from upstream's name: to confirm.
 sound_xaudio_waves_allocation_size=XMemSizeDefault
+
+# The session interface's slot view (network_session_interface.cpp, portable configuration): a second name for the globals.
+g_network_session_interface_local_users=?g_network_session_interface_globals@@3Unetwork_session_interface_globals@@A

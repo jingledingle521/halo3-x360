@@ -274,6 +274,7 @@ extern "C" VOID WINAPI x360_hash_update(PVOID state, CONST VOID *memory, DWORD s
 // reaches the start-up frames: for a thread that spins or waits, that is where it is (frames left below the live
 // ones by earlier calls can show up too; a chain that stays the same over several samples is the live one).
 // Enabled by HALO3_X360_SAMPLER=1 in halo3_x360.ini.
+extern "C" volatile unsigned x360_probe[8] = { 0 };   // counters a diagnostic unit edit may bump
 static const unsigned *g_x360_main_stack_top;      // a start-up frame of the main thread, found from a local
 static const unsigned *g_x360_main_stack_low;
 
@@ -308,6 +309,12 @@ static DWORD WINAPI x360_main_stack_sampler(LPVOID)
     // is the one whose frames keep their contents; leftovers of earlier, deeper calls sit below it).
     for (int tick = 1;; ++tick) {
         Sleep(20000);
+        {
+            char text[160];
+            sprintf_s(text, sizeof(text), "x360: probe %u %u %u %u %u %u %u node %u\n", x360_probe[0], x360_probe[1],
+                      x360_probe[2], x360_probe[3], x360_probe[4], x360_probe[5], x360_probe[6], x360_probe[7]);
+            host_log(text);
+        }
         {   // Havok's thread memory object of the main thread (the value it puts in its TLS slot), and its vtable
             const char *dump = x360_config("HALO3_X360_DUMP");
             unsigned at = dump ? strtoul(dump, 0, 16) : 0;

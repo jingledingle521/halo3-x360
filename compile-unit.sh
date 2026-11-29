@@ -19,6 +19,8 @@ src="$REPO/$unit"
 [ -f "$BUILD/override/$unit" ] && src="$BUILD/override/$unit"
 flags="$(grep -m1 '^// @flags' "$src" | sed 's#^// @flags ##; s#\r$##')"
 extra="$(grep -F "$unit|" "$ROOT/unit-flags.txt" 2>/dev/null | head -1 | cut -d'|' -f2- | tr -d '\r')"
+# The portable configuration (docs/PORTABLE.md) gives every unit the clang built-ins its portable branches use.
+[ "${X360_CONFIG:-portable}" = portable ] && extra="$extra /FIx360_clang_compat.h"
 recipe="$flags $extra"
 if [ -f "$obj" ] && [ "$obj" -nt "$src" ] && [ "$(cat "$obj.recipe" 2>/dev/null)" = "$recipe" ] && [ -z "$FORCE" ]; then
   echo "OK $unit"; exit 0
@@ -26,7 +28,7 @@ fi
 rm -f "$obj"
 cd "$REPO" || exit 1
 "$TP/bin/win32/cl.exe" /nologo /c $flags $extra /D_XBOX /DXBOX /DNDEBUG \
-  /I "$ROOT/shim" /I "$BUILD/shim-upstream" /I include /I metadata/judge-inputs /I "$(dirname "$unit")" \
+  /I "$ROOT/shim" /I "$BUILD/shim-upstream" /I "$BUILD/override/include" /I include /I metadata/judge-inputs /I "$(dirname "$unit")" \
   /I "$TP/include/xbox" /I "$XDK/include/xbox" \
   "/Fo$obj" "$src" > "$log" 2>&1
 if [ -f "$obj" ]; then printf '%s' "$recipe" > "$obj.recipe"; echo "OK $unit"; else echo "FAIL $unit"; fi

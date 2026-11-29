@@ -140,4 +140,21 @@ inline void x360_atomic_clear(volatile void *flag)
 #define __builtin_ia32_pause() YieldProcessor()
 #endif
 
+// Used by the game units' portable branches (docs/PORTABLE.md), where the compat header is force-included too.
+// A compiler barrier on x86; the PowerPC's lightweight sync orders the accesses as well.
+// The compiler's own intrinsics, declared (the game's portable branches use them without including intrin.h).
+#ifdef __cplusplus
+extern "C" void _ReadWriteBarrier(void);
+extern "C" void *_ReturnAddress(void);
+#else
+void _ReadWriteBarrier(void);
+void *_ReturnAddress(void);
+#endif
+#pragma intrinsic(_ReturnAddress)
+#pragma intrinsic(_ReadWriteBarrier)
+#define __builtin_return_address(level) _ReturnAddress()
+#define __builtin_trap() __debugbreak()
+// Only the minidump writer asks for it (to record where the stack was); no frame pointer to give on this compiler.
+#define __builtin_frame_address(level) ((void *)0)
+
 #endif
