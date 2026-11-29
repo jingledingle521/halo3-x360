@@ -20,8 +20,10 @@ stack chains and x360_probe[]: [0] the game system being initialized (100 + inde
 step (1000 + step), [7] the frame count, [2]/[3] frames ended/swapped. Stack frames below the live one are often
 left over from earlier calls: trust the step counters first.
 
-Next: sound in Xenia (the render driver registers but is not fed), the console run (8 MB image; the old one ran out
-of memory), System Link with the PC client, the installer.
+Sound plays in Xenia through the kernel render driver (src/x360_host.cpp), despite an early "the device stopped taking
+audio" line in the log (start-up timing; to look at, not a blocker).
+
+Next: the console run (8 MB image; the old one ran out of memory), System Link with the PC client, the installer.
 
 ## Earlier state (2026-11-27, retail configuration)
 
