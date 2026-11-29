@@ -547,7 +547,10 @@ if PORTABLE:
             literal_alias[n] = linked[0]
         else:
             holder = next(((dn, drva) for dn, drva, dl in spec_datums if drva <= t < drva + sizes[dn] and dn not in linkable), None)
-            if holder:
+            if holder and holder[0] in in_pool:   # a word datum the pool holds: its offset in the pool
+                pool, off = in_pool[holder[0]]
+                literal_at[n] = (("pool", pool), off + t - holder[1])
+            elif holder:
                 literal_at[n] = (("datum", holder[0]), t - holder[1])
             elif any(lo <= t < hi for _, lo, hi in pools):
                 pool, lo, hi = next(pl for pl in pools if pl[1] <= t < pl[2])
@@ -727,8 +730,9 @@ if PORTABLE:
     for n, (k, off) in literal_at.items():
         sec = datum_sections.get(k if k[0] in ("data", "bss") else k[1])
         if sec is None:
-            notes.append("%s: no section for %r; zeroed storage" % (n, k))
-            continue
+            # A retail address the source names must resolve: a zeroed stand-in reads as wrong data, silently (found:
+            # the GPU particles' default constants, x360_retail_820249f4, were zeros).
+            raise SystemExit("gen.py: %s: no section for %r" % (n, k))
         obj.define(n, sec, off)
         filled.add(n)
         manifest.append(("literal", n, "-", 0, "%s+0x%x" % ("/".join(k), off)))
