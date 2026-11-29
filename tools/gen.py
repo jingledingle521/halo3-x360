@@ -632,6 +632,55 @@ if PORTABLE:
     for _, (k, _o) in literal_at.items():
         if k[0] == "pool":
             pools_used.add(k[1])
+    # Undefined data with a retail address the metadata knows (an `// @address` annotation or retail-names.tsv) but
+    # no fill spec: the console branch took it from the retail image by address. Filled the same way, its size up to
+    # the next known name (at most 4 KiB), every word that points into retail code or data relocated: into itself,
+    # to the function or datum of that name, or into the pools and blocks above.
+    known = sorted(set(names) | set(spec_names) | {r for _, r, _ in spec_datums})
+    annotated_fill = 0
+    for n in [x for x in zero_unknown if x not in filled and x not in by_name and not LITERAL.match(x)]:
+        rva = retail_address(n)
+        if rva is None or not (in_rdata(rva) or data_lo <= rva < data_init):
+            continue
+        import bisect
+        i = bisect.bisect_right(known, rva)
+        end = known[i] if i < len(known) else rva + 0x1000
+        end = min(end, rva + 0x1000, data_init if rva >= data_lo else image_rdata[0] + image_rdata[1])
+        if end <= rva:
+            continue
+        body = bytearray(image[rva:end])
+        rel = []
+        for off in range(0, len(body) - 3, 4):
+            v = be32(rva + off)
+            t = v - BASE
+            sym = None
+            if v == 0:
+                continue
+            if in_text(t) and t in function_starts:
+                sym = (function_symbol(t, n), 0)
+            elif rva <= t < end:
+                sym = (n, t - rva)
+            elif in_rdata(t) or in_datai(t):
+                sym = datum_at(t)
+            if sym is not None:
+                struct.pack_into(">I", body, off, sym[1] & 0xFFFFFFFF)
+                rel.append((off, sym[0]))
+        fill_bytes[n] = body
+        fill_relocs[n] = rel
+        by_name[n] = (rva, [("a", None)] * (len(body) // 4))
+        filled.add(n)
+        annotated_fill += 1
+    while queue:   # datums the annotated fills point at
+        n = queue.pop(0)
+        if n in filled or n in linkable or n in in_pool:
+            continue
+        filled.add(n)
+        rva, layout = by_name[n]
+        body = bytearray(image[rva:rva + sizes[n]])
+        fill_bytes[n] = body
+        fill_relocs[n] = []
+    print("annotated fill: %d datums from their retail address" % annotated_fill)
+
     for n in sorted(fill_bytes):
         rva = by_name[n][0]
         sec = obj.section(".rdata" if in_rdata(rva) and not fill_relocs[n] else ".data",
