@@ -87,7 +87,22 @@ def main():
                 run.report(c, syms, out, l)
             except (EOFError, OSError) as e:
                 out("could not read the stopped thread: %r" % (e,))
-            break
+            if os.environ.get("LOADWATCH_HALT") == "1":
+                break
+            # Hand the exception back to the title: the 360 build's handler logs it (x360: CRASH lines) and relaunches
+            # the dashboard (Aurora), so the console needs no power cycle. Keep listening for those lines a while.
+            import re
+            m = re.search(r"thread=(0x[0-9a-fA-F]+)", l)
+            try:
+                if m:
+                    c.cmd("continue thread=%s exception" % m.group(1))
+                c.cmd("go")
+                out("exception passed to the title (its handler returns to the dashboard)")
+            except (EOFError, OSError) as e:
+                out("could not continue the title: %r" % (e,))
+                break
+            end = min(end, time.time() + 10)
+            continue
         if w == "execution" and "pending" in l:
             c.cmd("go")
     log.close()

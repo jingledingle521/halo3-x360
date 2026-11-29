@@ -20,6 +20,8 @@ extern "C" {
 
 // ---- log, clock, environment --------------------------------------------------------------------------------
 
+extern "C" void x360_memory_checkpoint(unsigned system_index);   // free physical memory, to the debug output
+
 static void host_log(const char *text)
 {
     OutputDebugStringA(text);
@@ -189,6 +191,7 @@ extern "C" int port_audio_host_open(const char *forced, unsigned channels, port_
         g_render_driver = 0;
         return 0;
     }
+    x360_memory_checkpoint(1001);   // the render driver client registered
     sink->name = "render driver";
     sink->channels = channels;
     sink->exact = 0;
@@ -276,6 +279,24 @@ extern "C" VOID WINAPI x360_hash_update(PVOID state, CONST VOID *memory, DWORD s
 // Enabled by HALO3_X360_SAMPLER=1 in halo3_x360.ini.
 extern "C" volatile unsigned x360_probe[8] = { 0 };   // counters a diagnostic unit edit may bump
 extern "C" volatile float x360_probe_f[16] = { 0 };  // values a diagnostic unit edit may record
+
+// Free physical memory after each game system's initialize (game.cpp calls it): the console's budget is tight
+// (the image beside the game's fixed 423 MiB block), and this shows what each system takes, in the debug output.
+extern "C" volatile unsigned x360_audio_heap[3] = { 0 };   // the software XAudio engine's heap use (xaudio_engine.cpp)
+extern "C" void x360_memory_checkpoint(unsigned system_index)
+{
+    static SIZE_T s_last;
+    MEMORYSTATUS status;
+    status.dwLength = sizeof(status);
+    GlobalMemoryStatus(&status);
+    char text[160];
+    sprintf_s(text, sizeof(text), "x360: memory after system %u: %u KB free (%d KB); audio heap %u KB in %u, largest %u%c",
+              system_index, (unsigned)(status.dwAvailPhys >> 10),
+              s_last ? (int)((long long)status.dwAvailPhys - (long long)s_last) / 1024 : 0, x360_audio_heap[0] >> 10,
+              x360_audio_heap[1], x360_audio_heap[2], 10);
+    host_log(text);
+    s_last = status.dwAvailPhys;
+}
 static const unsigned *g_x360_main_stack_top;      // a start-up frame of the main thread, found from a local
 static const unsigned *g_x360_main_stack_low;
 
@@ -373,5 +394,65 @@ static int x360_start_main_stack_sampler()
     return 1;
 }
 static int g_x360_main_stack_sampler_started = x360_start_main_stack_sampler();
+// Free physical memory before main (checkpoint 1000): the image and the C runtime are in, nothing of the game yet.
+static int g_x360_memory_at_start = (x360_memory_checkpoint(1000), 0);
+
+// ---- crash handling: log the fault, then go back to the dashboard (Aurora) ----------------------------------------
+// upstream's main() catches what reaches it and spins forever (main_halt_and_spin_forever), which on the console means
+// a power cycle. Here the fault is logged to the debug output (XBDM delivers it to the PC: tools/loadwatch.py) with a
+// call chain (resolve the addresses with build/link/pass2.map), and the console relaunches the default application,
+// which Dashlaunch makes Aurora. HALO3_X360_HALT_ON_CRASH=1 in halo3_x360.ini keeps the old halt (to inspect with a
+// debugger). shell_xenon.cpp's __except calls these (unit-edits.json); other threads reach the unhandled filter.
+extern "C" LONG x360_crash_filter(DWORD code, EXCEPTION_POINTERS *info)
+{
+    char text[192];
+    unsigned pc = 0, lr = 0, sp = 0, address = 0;
+    if (info && info->ContextRecord) {
+        pc = (unsigned)info->ContextRecord->Iar;
+        lr = (unsigned)info->ContextRecord->Lr;
+        sp = (unsigned)info->ContextRecord->Gpr1;
+    }
+    if (info && info->ExceptionRecord && info->ExceptionRecord->NumberParameters >= 2)
+        address = (unsigned)info->ExceptionRecord->ExceptionInformation[1];
+    sprintf_s(text, sizeof(text), "x360: CRASH code=%08x pc=%08x lr=%08x sp=%08x address=%08x thread=%08x\n", (unsigned)code, pc,
+              lr, sp, address, (unsigned)GetCurrentThreadId());
+    host_log(text);
+    // The back chain: each frame's first word is the caller's frame, whose word -8 is the return address.
+    unsigned frame = sp;
+    for (int depth = 0; depth < 24 && frame; ++depth) {
+        if (frame & 7 || XQueryMemoryProtect((LPVOID)frame) == 0)
+            break;
+        unsigned back = *(const unsigned *)frame;
+        if (back <= frame || back - frame > 0x40000 || XQueryMemoryProtect((LPVOID)(back - 8)) == 0)
+            break;
+        unsigned ret = *(const unsigned *)(back - 8);
+        sprintf_s(text, sizeof(text), "x360: CRASH frame %2d ret=%08x\n", depth, ret);
+        host_log(text);
+        frame = back;
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+extern "C" void x360_crash_exit(void)
+{
+    const char *halt = x360_config("HALO3_X360_HALT_ON_CRASH");
+    if (halt && halt[0] == '1') {
+        host_log("x360: CRASH halting (HALO3_X360_HALT_ON_CRASH=1)\n");
+        for (;;)
+            Sleep(1000);
+    }
+    host_log("x360: CRASH returning to the dashboard\n");
+    XLaunchNewImage(XLAUNCH_KEYWORD_DEFAULT_APP, 0);
+    for (;;)
+        Sleep(1000);
+}
+
+static LONG WINAPI x360_unhandled_exception(EXCEPTION_POINTERS *info)
+{
+    x360_crash_filter(info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionCode : 0, info);
+    x360_crash_exit();
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+static LPTOP_LEVEL_EXCEPTION_FILTER g_x360_previous_filter = SetUnhandledExceptionFilter(x360_unhandled_exception);
 
 #pragma code_seg()

@@ -316,17 +316,17 @@
   },
   {
     "unit": "tu/blamlibxbox/game.cpp",
-    "why": "Diagnostics (cheap, permanent): the game system being initialized, for the stack sampler (src/x360_host.cpp, HALO3_X360_SAMPLER), which cannot see into a system's initialize procedure when it has no stack frame. game_initialize_for_new_map records 100 + the system it initializes for the map.",
+    "why": "Diagnostics (cheap, permanent): the game system being initialized, for the stack sampler (src/x360_host.cpp, HALO3_X360_SAMPLER), which cannot see into a system's initialize procedure when it has no stack frame. game_initialize_for_new_map records 100 + the system it initializes for the map. Free physical memory after each system's initialize (x360_memory_checkpoint, debug output).",
     "edits": [
       {
         "find": "// blamlibxbox/game.obj: from the records 0x807a0 0x8b4f8 0x8bfe0 0x905c8 0x98818 0xa3918 0xa39f0 0xa7860 0xa7940 0xaaca8 0xc1510 0xd5b10 0x1194d8 0x119b98 0x1b7088 0x1b7098 0x1b7160 0x1b7258 0x1b7318 0x1b7440 0x1b7538 0x1b76a8 0x1b77c8 0x1b7828 0x1b7880 0x1b7e40 0x1b8100 0x1b84f8 0x1b8578 0x1b8600 0x1b8708 0x1b8750 0x1b8a00 0x1b8b08 0x1b8c30 0x1b8ca0 0x1b8cf8 0x1b8d38 0x1b9010 0x1b9100 0x1b9180 0x1b9248 0x1b9358 0x1b9548 0x1b98b8 0x1b99d8 0x1b9b38 0x1b9be8 0x1b9c70 0x1b9d88 0x1b9e28 0x1b9e40 0x1e1b58 0x1e2300 0x31d7f8\n",
         "count": 1,
-        "replace": "extern \"C\" volatile unsigned x360_probe[8];\n// blamlibxbox/game.obj: from the records 0x807a0 0x8b4f8 0x8bfe0 0x905c8 0x98818 0xa3918 0xa39f0 0xa7860 0xa7940 0xaaca8 0xc1510 0xd5b10 0x1194d8 0x119b98 0x1b7088 0x1b7098 0x1b7160 0x1b7258 0x1b7318 0x1b7440 0x1b7538 0x1b76a8 0x1b77c8 0x1b7828 0x1b7880 0x1b7e40 0x1b8100 0x1b84f8 0x1b8578 0x1b8600 0x1b8708 0x1b8750 0x1b8a00 0x1b8b08 0x1b8c30 0x1b8ca0 0x1b8cf8 0x1b8d38 0x1b9010 0x1b9100 0x1b9180 0x1b9248 0x1b9358 0x1b9548 0x1b98b8 0x1b99d8 0x1b9b38 0x1b9be8 0x1b9c70 0x1b9d88 0x1b9e28 0x1b9e40 0x1e1b58 0x1e2300 0x31d7f8\n"
+        "replace": "extern \"C\" volatile unsigned x360_probe[8];\nextern \"C\" void x360_memory_checkpoint(unsigned system_index);\n// blamlibxbox/game.obj: from the records 0x807a0 0x8b4f8 0x8bfe0 0x905c8 0x98818 0xa3918 0xa39f0 0xa7860 0xa7940 0xaaca8 0xc1510 0xd5b10 0x1194d8 0x119b98 0x1b7088 0x1b7098 0x1b7160 0x1b7258 0x1b7318 0x1b7440 0x1b7538 0x1b76a8 0x1b77c8 0x1b7828 0x1b7880 0x1b7e40 0x1b8100 0x1b84f8 0x1b8578 0x1b8600 0x1b8708 0x1b8750 0x1b8a00 0x1b8b08 0x1b8c30 0x1b8ca0 0x1b8cf8 0x1b8d38 0x1b9010 0x1b9100 0x1b9180 0x1b9248 0x1b9358 0x1b9548 0x1b98b8 0x1b99d8 0x1b9b38 0x1b9be8 0x1b9c70 0x1b9d88 0x1b9e28 0x1b9e40 0x1e1b58 0x1e2300 0x31d7f8\n"
       },
       {
         "find": "        game_system->initialize_proc();\n        remaining--;\n",
         "count": 1,
-        "replace": "        x360_probe[0] = 92 - remaining;\n        x360_probe[1] = (unsigned)game_system->initialize_proc;\n        game_system->initialize_proc();\n        remaining--;\n"
+        "replace": "        x360_probe[0] = 92 - remaining;\n        x360_probe[1] = (unsigned)game_system->initialize_proc;\n        game_system->initialize_proc();\n        x360_memory_checkpoint(92 - remaining);\n        remaining--;\n"
       },
       {
         "find": "        if (game_system->initialize_for_new_map_proc)\n            game_system->initialize_for_new_map_proc();\n",
@@ -395,6 +395,110 @@
         "find": "        sqrtf(magnitude_squared3d(&delta)) > 5.0f)\n        {\n            motion_blur = false;\n        }\n",
         "count": 1,
         "replace": "        sqrtf(magnitude_squared3d(&delta)) > 5.0f)\n        {\n            motion_blur = false;\n        }\n        const char *no_motion_blur = x360_config(\"HALO3_NO_MOTION_BLUR\");\n        if (no_motion_blur && no_motion_blur[0] == '1')\n            motion_blur = false;\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/blamlibxbox/physical_memory_map.cpp",
+    "why": "Diagnostics: free physical memory right after the game's fixed physical block is allocated (x360_memory_checkpoint 1002, debug output).",
+    "edits": [
+      {
+        "find": "void physical_memory_system_malloc(void)\n",
+        "count": 1,
+        "replace": "extern \"C\" void x360_memory_checkpoint(unsigned system_index);\nvoid physical_memory_system_malloc(void)\n"
+      },
+      {
+        "find": "  XPhysicalAlloc(0x1a790000,0x5470000,0,flags | 4);\n",
+        "count": 1,
+        "replace": "  x360_memory_checkpoint(1003);\n  XPhysicalAlloc(0x1a790000,0x5470000,0,flags | 4);\n  x360_memory_checkpoint(1002);\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/blamlibxbox/shell_xenon.cpp",
+    "why": "Diagnostics: free physical memory after each step of shell_initialize (x360_memory_checkpoint 1010..1020, debug output): on the console about 24 MB go between the game's fixed block and sound start-up.",
+    "edits": [
+      {
+        "find": "extern \"C\" unsigned char shell_initialize(long parameter) {\n",
+        "count": 1,
+        "replace": "extern \"C\" void x360_memory_checkpoint(unsigned system_index);\nextern \"C\" unsigned char shell_initialize(long parameter) {\n"
+      },
+      {
+        "find": "    game_state_allocate_buffer();\n",
+        "count": 1,
+        "replace": "    game_state_allocate_buffer();\n    x360_memory_checkpoint(1010);\n"
+      },
+      {
+        "find": "    shell_initialize_utility_drive();\n",
+        "count": 1,
+        "replace": "    shell_initialize_utility_drive();\n    x360_memory_checkpoint(1011);\n"
+      },
+      {
+        "find": "    async_initialize();\n",
+        "count": 1,
+        "replace": "    async_initialize();\n    x360_memory_checkpoint(1012);\n"
+      },
+      {
+        "find": "        global_preferences_init();\n    }\n",
+        "count": 1,
+        "replace": "        global_preferences_init();\n    }\n    x360_memory_checkpoint(1013);\n"
+      },
+      {
+        "find": "    g_font_globals.initialized = 1;\n",
+        "count": 1,
+        "replace": "    g_font_globals.initialized = 1;\n    x360_memory_checkpoint(1014);\n"
+      },
+      {
+        "find": "    cache_files_windows_initialize();\n",
+        "count": 1,
+        "replace": "    cache_files_windows_initialize();\n    x360_memory_checkpoint(1015);\n"
+      },
+      {
+        "find": "    game_state_shell_initialize();\n",
+        "count": 1,
+        "replace": "    game_state_shell_initialize();\n    x360_memory_checkpoint(1017);\n"
+      },
+      {
+        "find": "    c_rasterizer::shell_initialize(false, false);\n",
+        "count": 1,
+        "replace": "    c_rasterizer::shell_initialize(false, false);\n    x360_memory_checkpoint(1018);\n"
+      },
+      {
+        "find": "    input_update();\n",
+        "count": 1,
+        "replace": "    input_update();\n    x360_memory_checkpoint(1019);\n"
+      },
+      {
+        "find": "    sound_initialize();\n",
+        "count": 1,
+        "replace": "    sound_initialize();\n    x360_memory_checkpoint(1020);\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/blamlibxbox/shell_xenon.cpp",
+    "why": "Crash handling on the console: main()'s exception filter logs the fault and a call chain (x360_crash_filter, src/x360_host.cpp) and the handler returns to the dashboard (Aurora) instead of spinning forever (x360_crash_exit; HALO3_X360_HALT_ON_CRASH=1 keeps the halt). upstream's shell_xenon_exception_filter is not called: on the console it stopped the title before the handler ran.",
+    "edits": [
+      {
+        "find": "int main(void)\n{\n",
+        "count": 1,
+        "replace": "extern \"C\" LONG x360_crash_filter(DWORD code, EXCEPTION_POINTERS *info);\nextern \"C\" void x360_crash_exit(void);\nint main(void)\n{\n"
+      },
+      {
+        "find": "    __except (shell_xenon_exception_filter(GetExceptionCode(), GetExceptionInformation()))\n    {\n        main_halt_and_spin_forever();\n    }\n",
+        "count": 1,
+        "replace": "    __except (x360_crash_filter(GetExceptionCode(), GetExceptionInformation()))\n    {\n        x360_crash_exit();\n    }\n"
+      }
+    ]
+  },
+  {
+    "unit": "port/sdk/audio/xaudio_engine.cpp",
+    "why": "Diagnostics: the software XAudio engine's heap use (bytes, allocations and the largest one) for x360_memory_checkpoint (the console's memory budget).",
+    "edits": [
+      {
+        "find": "void *allocate(DWORD bytes) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes); }\n",
+        "count": 1,
+        "replace": "extern \"C\" volatile unsigned x360_audio_heap[3];\nvoid *allocate(DWORD bytes) { x360_audio_heap[0] += bytes; x360_audio_heap[1]++; if (bytes > x360_audio_heap[2]) x360_audio_heap[2] = bytes; return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes); }\n"
       }
     ]
   }
