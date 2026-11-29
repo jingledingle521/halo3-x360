@@ -83,6 +83,9 @@ Rules learned, all measured:
 
 ## Test loops
 
+**The current loop (2026-11-29) is in docs/DEBUG-LOOP.md**: incremental rebuild in about 65 s, probes, the
+frame-capturing and draw-logging Xenia, draw diffs against retail. What follows is the earlier setup.
+
 **Xenia** (default now): `bash tools/xenia.sh [seconds]`. Copies the built XEX into the game folder
 (`D:\Local Halos\h3game`, made once with `tools/extract.py <iso> <folder>`), runs `E:\Emulators\Xenia\xenia_canary.exe`
 (portable) for the given time, kills it, copies the log to `build/run/xenia.log`. Useful settings in

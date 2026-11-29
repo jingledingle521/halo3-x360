@@ -19,13 +19,10 @@ $PY "$ROOT/tools/prepare.py"
 # ---- the game: upstream/tu ----
 cd "$ROOT/upstream"
 find tu -name '*.cpp' | sort > "$BUILD/units.txt"
-# objects of units that upstream removed or renamed
-for obj in "$BUILD"/obj/*.obj; do
-  [ -e "$obj" ] || continue
-  unit="tu/$(basename "$obj" .obj | sed 's#__#/#').cpp"
-  grep -qxF "$unit" "$BUILD/units.txt" || rm -f "$obj" "$obj.recipe"
-done
-xargs -P "${JOBS:-$(nproc)}" -I{} bash "$ROOT/compile-unit.sh" {} < "$BUILD/units.txt" > "$BUILD/results.txt" 2>&1 || true
+# Which objects are up to date is decided in one process (tools/stale_units.py, compile-unit.sh's rule); only the stale
+# units go through compile-unit.sh.
+$PY "$ROOT/tools/stale_units.py" "$BUILD/units.txt" "$BUILD/results.txt" "$BUILD/stale.txt"
+xargs -P "${JOBS:-$(nproc)}" -I{} bash "$ROOT/compile-unit.sh" {} < "$BUILD/stale.txt" >> "$BUILD/results.txt" 2>&1 || true
 ok=$(grep -c '^OK' "$BUILD/results.txt" || true)
 skip=$(grep -c '^SKIP' "$BUILD/results.txt" || true)
 fail=$(grep -c '^FAIL' "$BUILD/results.txt" || true)
@@ -41,20 +38,30 @@ fi
 # ---- upstream port/ sources compiled as they are (upstream-sources.txt), and this overlay's own (src/) ----
 # Everything is compiled as C++ (this compiler's C is C89). A .c source is read inside extern "C", so what it defines
 # keeps the C names its callers use.
-rm -f "$BUILD"/xobj/*.obj
+[ -n "$FORCE" ] && rm -f "$BUILD"/xobj/*.obj
+: > "$BUILD/xobj.list"
 compile_extra() {  # <source relative to upstream/ or absolute> <flags>
-  local src="$1" flags="$2" name input
+  local src="$1" flags="$2" name input real
   name="$(echo "$src" | sed 's#^.*/halo3-x360/##; s#[/:]#__#g; s#\.[a-z]*$##')"
+  echo "$name.obj" >> "$BUILD/xobj.list"
   input="$src"
   [ -f "$BUILD/override/$src" ] && input="$BUILD/override/$src"
+  real="$input"
+  case "$real" in [A-Za-z]:*) ;; *) real="$ROOT/upstream/$real";; esac
+  # Up to date: the object is newer than its source and was built with the same flags (no header tracking: FORCE=1).
+  if [ -z "$FORCE" ] && [ "$BUILD/xobj/$name.obj" -nt "$real" ] && [ "$(cat "$BUILD/xobj/$name.obj.recipe" 2>/dev/null)" = "$flags" ]; then
+    return 0
+  fi
+  rm -f "$BUILD/xobj/$name.obj"
   case "$src" in
-    *.c) case "$input" in [A-Za-z]:*) ;; *) input="$ROOT/upstream/$input";; esac
+    *.c) input="$real"
          printf 'extern "C" {\n#include "%s"\n}\n' "$input" > "$BUILD/xsrc/$name.cpp"
          input="$BUILD/xsrc/$name.cpp";;
   esac
   "$TP/bin/win32/cl.exe" /nologo /c $flags /D_XBOX /DXBOX /DNDEBUG /I "$ROOT/shim" /I "$BUILD/shim-upstream" \
     /I . /I "$BUILD/override/include" /I include /I metadata/judge-inputs /I port/sdk /I "$(dirname "$src")" /I "$TP/include/xbox" /I "$XDK/include/xbox" \
     "/Fo$BUILD/xobj/$name.obj" "$input" > "$BUILD/log/x__$name.log" 2>&1 || { echo "FAILED $src"; grep -m8 error "$BUILD/log/x__$name.log"; return 1; }
+  printf '%s' "$flags" > "$BUILD/xobj/$name.obj.recipe"
 }
 HOST_FLAGS='/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h'
 while IFS='|' read -r src flags; do
@@ -65,7 +72,12 @@ for src in "$ROOT"/src/*.cpp; do
   [ -e "$src" ] || continue
   compile_extra "$src" "$HOST_FLAGS"
 done
-echo "extra sources: $(ls "$BUILD"/xobj/*.obj 2>/dev/null | wc -l) compiled"
+# objects of extra sources no longer in the lists
+for obj in "$BUILD"/xobj/*.obj; do
+  [ -e "$obj" ] || continue
+  grep -qxF "$(basename "$obj")" "$BUILD/xobj.list" || rm -f "$obj" "$obj.recipe"
+done
+echo "extra sources: $(ls "$BUILD"/xobj/*.obj 2>/dev/null | wc -l) up to date"
 
 [ "$1" = compile ] && exit 0
 bash "$ROOT/link.sh"
