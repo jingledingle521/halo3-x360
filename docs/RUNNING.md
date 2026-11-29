@@ -1,6 +1,29 @@
 # Running the build, and what running it has shown
 
-This supersedes the "never run" parts of STATUS.md and CHANGES.md. State on 2026-11-27.
+This supersedes the "never run" parts of STATUS.md and CHANGES.md.
+
+## 2026-11-28: the main menu and the game run in Xenia (portable configuration)
+
+The portable configuration (docs/PORTABLE.md, default since 24527e1) reaches the Halo 3 main menu and loads into the
+game in Xenia Canary (seen by the owner; commit 964fcb1). The main loop runs at about 48 frames a second and every
+frame is ended and swapped. Xenia does not log `VdSwap` unless `log_high_frequency_kernel_calls` is on: count frames
+with the end_frame diagnostics instead (x360_probe[2..3], printed by the sampler).
+
+Fixes on the way there, each a general rule (commits 24527e1..964fcb1): portable branches everywhere with audited
+console-branch exceptions; retail data filled per datum (port/probe/fill specs, then any datum with a known retail
+address); statics a header declares extern made external; clang `.set` aliases; 2889 retail address literals made
+symbols; console answers to the PC host hooks (src/x360_port_host.cpp); restricted-memory mirror copies; 640 KB main
+thread stack; the async I/O completion port initializer.
+
+Diagnostics that stay in the build (cheap): HALO3_X360_SAMPLER=1 in halo3_x360.ini logs every 20 s the main thread's
+stack chains and x360_probe[]: [0] the game system being initialized (100 + index for a new map), [6] the main loop
+step (1000 + step), [7] the frame count, [2]/[3] frames ended/swapped. Stack frames below the live one are often
+left over from earlier calls: trust the step counters first.
+
+Next: sound in Xenia (the render driver registers but is not fed), the console run (8 MB image; the old one ran out
+of memory), System Link with the PC client, the installer.
+
+## Earlier state (2026-11-27, retail configuration)
 
 ## Where it gets to
 
