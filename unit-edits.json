@@ -493,12 +493,33 @@
   },
   {
     "unit": "port/sdk/audio/xaudio_engine.cpp",
-    "why": "Diagnostics: the software XAudio engine's heap use (bytes, allocations and the largest one) for x360_memory_checkpoint (the console's memory budget).",
+    "why": "Diagnostics: the software XAudio engine's heap use (bytes, allocations, largest; and per calling site) for x360_memory_checkpoint (the console's memory budget).",
     "edits": [
       {
         "find": "void *allocate(DWORD bytes) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes); }\n",
         "count": 1,
-        "replace": "extern \"C\" volatile unsigned x360_audio_heap[3];\nvoid *allocate(DWORD bytes) { x360_audio_heap[0] += bytes; x360_audio_heap[1]++; if (bytes > x360_audio_heap[2]) x360_audio_heap[2] = bytes; return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes); }\n"
+        "replace": "extern \"C\" volatile unsigned x360_audio_heap[3];\nextern \"C\" void x360_audio_site(void *site, unsigned bytes);\nvoid *allocate(DWORD bytes) { x360_audio_heap[0] += bytes; x360_audio_heap[1]++; if (bytes > x360_audio_heap[2]) x360_audio_heap[2] = bytes; x360_audio_site(_ReturnAddress(), bytes); return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes); }\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/blamlibxbox/sound_manager.cpp",
+    "why": "Switch: HALO3_NO_SOUND=1 in halo3_x360.ini starts the game without the audio engine: sound_xaudio_xenon_initialize is skipped (the sound managers start, so their per-frame updates find their data; the game takes the path of an audio start-up that failed). Nothing of the software XAudio engine is allocated: the console's memory budget tests.",
+    "edits": [
+      {
+        "find": "void sound_initialize()\n{\n",
+        "count": 1,
+        "replace": "extern \"C\" const char *x360_config(const char *name);\nvoid sound_initialize()\n{\n"
+      },
+      {
+        "find": "                sound_manager_sound_voice_manager_initialize(preferences) &&\n                sound_xaudio_xenon_initialize(preferences)) {\n",
+        "count": 1,
+        "replace": "                sound_manager_sound_voice_manager_initialize(preferences) &&\n                !(x360_no_sound && x360_no_sound[0] == '1') &&\n                sound_xaudio_xenon_initialize(preferences)) {\n"
+      },
+      {
+        "find": "            if (sound_playback_controllers_initialize() &&\n",
+        "count": 1,
+        "replace": "            const char *x360_no_sound = x360_config(\"HALO3_NO_SOUND\");\n            if (sound_playback_controllers_initialize() &&\n"
       }
     ]
   }

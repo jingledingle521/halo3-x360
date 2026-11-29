@@ -282,7 +282,21 @@ extern "C" volatile float x360_probe_f[16] = { 0 };  // values a diagnostic unit
 
 // Free physical memory after each game system's initialize (game.cpp calls it): the console's budget is tight
 // (the image beside the game's fixed 423 MiB block), and this shows what each system takes, in the debug output.
-extern "C" volatile unsigned x360_audio_heap[3] = { 0 };   // the software XAudio engine's heap use (xaudio_engine.cpp)
+extern "C" volatile unsigned x360_audio_heap[3] = { 0 };
+// The audio engine's allocations by calling site (return address; resolve with build/link/pass2.map), logged after
+// sound start-up (checkpoint 1020).
+static struct { unsigned site, bytes, count; } g_x360_audio_sites[24];
+extern "C" void x360_audio_site(void *site, unsigned bytes)
+{
+    for (int i = 0; i < 24; ++i) {
+        if (g_x360_audio_sites[i].site == (unsigned)site || g_x360_audio_sites[i].site == 0) {
+            g_x360_audio_sites[i].site = (unsigned)site;
+            g_x360_audio_sites[i].bytes += bytes;
+            g_x360_audio_sites[i].count++;
+            return;
+        }
+    }
+}   // the software XAudio engine's heap use (xaudio_engine.cpp)
 extern "C" void x360_memory_checkpoint(unsigned system_index)
 {
     static SIZE_T s_last;
@@ -295,6 +309,13 @@ extern "C" void x360_memory_checkpoint(unsigned system_index)
               s_last ? (int)((long long)status.dwAvailPhys - (long long)s_last) / 1024 : 0, x360_audio_heap[0] >> 10,
               x360_audio_heap[1], x360_audio_heap[2], 10);
     host_log(text);
+    if (system_index == 1020) {
+        for (int i = 0; i < 24 && g_x360_audio_sites[i].site; ++i) {
+            sprintf_s(text, sizeof(text), "x360: audio heap site %08x: %u KB in %u%c", g_x360_audio_sites[i].site,
+                      g_x360_audio_sites[i].bytes >> 10, g_x360_audio_sites[i].count, 10);
+            host_log(text);
+        }
+    }
     s_last = status.dwAvailPhys;
 }
 static const unsigned *g_x360_main_stack_top;      // a start-up frame of the main thread, found from a local
