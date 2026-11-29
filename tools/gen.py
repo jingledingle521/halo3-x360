@@ -692,14 +692,16 @@ if PORTABLE:
             sec.reloc(off, sym, coff.ADDR32)
         manifest.append(("fill", n, "0x%06x" % rva, len(fill_bytes[n]), "retail contents (port/probe/fill)"))
         portable_fill += 1
+    # Every constant of a pool is defined inside it, also the ones a unit defines itself: code reads retail constant
+    # pools at fixed offsets from these names (`(&k_real_zero_storage)[418]`), so the name has to sit where the retail
+    # image has it. fill.obj is first in the link and duplicates keep the first definition, so the pool's wins (as
+    # upstream's probe link puts its fillers first). Found in Xenia: physics and the sky read neighbouring constants.
     for pool, lo, hi in pools:
-        if pool not in pools_used and not any(in_pool[n][0] == pool for n in filled if n in in_pool):
-            continue
         sec = obj.section(".rdata", coff.RDATA_FLAGS, bytes(image[lo:hi]), align=16)
         obj.define(pool, sec, 0)
         datum_sections[pool] = sec
         for n, (pl, off) in in_pool.items():
-            if pl == pool and n not in linkable:
+            if pl == pool:
                 obj.define(n, sec, off)
                 filled.add(n)
         manifest.append(("pool", pool, "0x%06x" % lo, hi - lo, "retail read-only words, constant-pool names inside"))
