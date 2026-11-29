@@ -13,6 +13,7 @@
 
 #include "aes.h"
 #include "xex_resources.h"
+#include "god.h"
 #include "font.h"
 #include "vs.h"
 #include "ps.h"
@@ -21,6 +22,7 @@
 static const DWORD k_title_id = 0x4D5307E6;
 static const DWORD k_title_version = 0x0000002A;
 static const DWORD k_retail_xex_size = 8929280;
+static const DWORD k_media_id = 0x699E0227;
 static const unsigned char k_retail_key[16] = {0x20, 0xB1, 0x85, 0xA5, 0x9D, 0x28, 0xFD, 0xC3,
                                                0x40, 0x58, 0x3F, 0xBB, 0x08, 0x96, 0xBF, 0x91};
 // The resource sections the game asks for (tools/retail_resources.py): name, address in the image, size.
@@ -49,12 +51,16 @@ static void mount(const char *link, const char *device)
 
 // ---- shared state between the screen and the worker ----------------------------------------------------------------
 enum e_state { _scanning, _no_source, _choose, _confirm, _installing, _done, _failed };
-struct s_source { char path[MAX_PATH]; char label[96]; int maps; };
+struct s_source {
+    char path[MAX_PATH];     // the copy: a folder, or for Games on Demand the 4D5307E6 folder
+    char header[MAX_PATH];   // Games on Demand: the package's header file ("" for a folder or the disc)
+    char label[110];
+    int maps;
+};
 static volatile e_state g_state = _scanning;
 static s_source g_sources[16];
 static int g_source_count;
 static int g_selected;
-static bool g_found_god;
 static char g_status[128] = "Looking for Halo 3...";
 static char g_error[192];
 static volatile ULONGLONG g_done_bytes, g_total_bytes;
@@ -127,10 +133,82 @@ static int count_maps(const char *dir)
     return n;
 }
 
+// ---- Games on Demand -------------------------------------------------------------------------------------------
+static s_god g_god;
+
+struct s_god_find { const char *want; unsigned sector, size; bool found; };
+static bool god_find_entry(void *user, const char *name, unsigned sector, unsigned size, bool)
+{
+    s_god_find *f = (s_god_find *)user;
+    if (_stricmp(name, f->want) != 0)
+        return true;
+    f->sector = sector;
+    f->size = size;
+    f->found = true;
+    return false;
+}
+
+static bool god_count_map(void *user, const char *name, unsigned, unsigned, bool is_dir)
+{
+    size_t n = strlen(name);
+    if (!is_dir && n > 4 && _stricmp(name + n - 4, ".map") == 0)
+        ++*(int *)user;
+    return true;
+}
+
+// The package header's identity (title, version, media id at 0x354..0x363) is the retail release's.
+static bool god_header_is_retail_halo3(const char *header)
+{
+    FILE *f = fopen(header, "rb");
+    if (!f)
+        return false;
+    unsigned char h[0x364];
+    bool ok = fread(h, 1, sizeof(h), f) == sizeof(h);
+    fclose(f);
+    return ok && be32(h + 0x354) == k_media_id && be32(h + 0x358) == k_title_version && be32(h + 0x360) == k_title_id;
+}
+
+static void consider_god(const char *title_dir, const char *where)
+{
+    char pattern[MAX_PATH];
+    sprintf_s(pattern, sizeof(pattern), "%s\\00007000\\*", title_dir);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    do {
+        if (g_source_count >= 16 || (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+            continue;
+        char header[MAX_PATH];
+        sprintf_s(header, sizeof(header), "%s\\00007000\\%s", title_dir, fd.cFileName);
+        if (!god_header_is_retail_halo3(header) || !god_open(&g_god, header))
+            continue;
+        s_god_find maps = {"maps", 0, 0, false};
+        god_walk(&g_god, g_god.root_sector, g_god.root_size, god_find_entry, &maps);
+        int count = 0;
+        if (maps.found)
+            god_walk(&g_god, maps.sector, maps.size, god_count_map, &count);
+        god_close(&g_god);
+        if (!maps.found)
+            continue;
+        s_source &s = g_sources[g_source_count++];
+        strcpy_s(s.path, sizeof(s.path), title_dir);
+        strcpy_s(s.header, sizeof(s.header), header);
+        s.maps = count;
+        sprintf_s(s.label, sizeof(s.label), "Games on Demand: %s  (%s, %d maps)", title_dir, where, count);
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+}
+
 static void consider(const char *dir, const char *where)
 {
     if (g_source_count >= 16 || _stricmp(dir, k_install_dir) == 0)
         return;
+    size_t length = strlen(dir);
+    if (length >= 8 && _stricmp(dir + length - 8, "4D5307E6") == 0) {
+        consider_god(dir, where);
+        return;
+    }
     char xex[MAX_PATH], shared[MAX_PATH];
     sprintf_s(xex, sizeof(xex), "%s\\default.xex", dir);
     sprintf_s(shared, sizeof(shared), "%s\\maps\\shared.map", dir);
@@ -170,9 +248,11 @@ static DWORD WINAPI scan(LPVOID)
     set_status("Looking for Halo 3 on the disc, the hard drive and USB drives...");
     consider("dvd:", "disc");
     scan_tree("hdd:", "hard drive", 3);
+    consider_god("hdd:\\Content\\0000000000000000\\4D5307E6", "hard drive");
+    consider_god("usb0:\\Content\\0000000000000000\\4D5307E6", "USB");
+    consider_god("usb1:\\Content\\0000000000000000\\4D5307E6", "USB");
     scan_tree("usb0:", "USB", 3);
     scan_tree("usb1:", "USB", 3);
-    g_found_god = file_exists("hdd:\\Content\\0000000000000000\\4D5307E6\\00007000");
     g_state = g_source_count ? _choose : _no_source;
     return 0;
 }
@@ -294,7 +374,7 @@ static bool copy_tree(const char *from, const char *to, int depth)
 }
 
 // The owner's default.xex: the resource sections read out of it (xex_resources.h), written to
-// <install>60es\<name>.bin for src/x360_resources.cpp.
+// <install>/x360/res/<name>.bin for src/x360_resources.cpp.
 static bool extract_resources(const char *xex_path)
 {
     const int n = sizeof(k_resources) / sizeof(k_resources[0]);
@@ -328,6 +408,106 @@ static bool extract_resources(const char *xex_path)
     return ok;
 }
 
+// Room for what is not there yet (an interrupted install's files are skipped), and 64 MB to spare.
+static bool check_space(ULONGLONG total)
+{
+    ULONGLONG present = tree_size(k_install_dir, 0);
+    ULONGLONG needed = total > present ? total - present : 0;
+    ULARGE_INTEGER free_bytes;
+    if (GetDiskFreeSpaceExA("hdd:\\", &free_bytes, 0, 0) && free_bytes.QuadPart < needed + (64ull << 20)) {
+        sprintf_s(g_error, sizeof(g_error), "Not enough space on the hard drive: %u MB needed, %u MB free",
+                  (unsigned)((needed >> 20) + 64), (unsigned)(free_bytes.QuadPart >> 20));
+        return false;
+    }
+    return true;
+}
+
+struct s_god_job { const char *to; int depth; bool measure; bool ok; };
+static void god_progress(void *, unsigned bytes) { g_done_bytes += bytes; }
+
+// Measures (job->measure) or copies the package's files under one directory, as copy_tree does for a folder.
+static bool god_install_visit(void *user, const char *name, unsigned sector, unsigned size, bool is_dir)
+{
+    s_god_job *job = (s_god_job *)user;
+    if (skip_entry(name, job->depth))
+        return true;
+    char to[MAX_PATH];
+    sprintf_s(to, sizeof(to), "%s\\%s", job->to, name);
+    if (is_dir) {
+        if (!job->measure)
+            CreateDirectoryA(to, 0);
+        s_god_job child = {to, job->depth + 1, job->measure, true};
+        if (!god_walk(&g_god, sector, size, god_install_visit, &child) || !child.ok) {
+            job->ok = false;
+            return false;
+        }
+        return true;
+    }
+    if (job->measure) {
+        g_total_bytes += size;
+        return true;
+    }
+    WIN32_FILE_ATTRIBUTE_DATA existing;
+    if (GetFileAttributesExA(to, GetFileExInfoStandard, &existing) && existing.nFileSizeHigh == 0 &&
+        existing.nFileSizeLow == size) {
+        g_done_bytes += size;   // copied by an earlier, interrupted install
+        return true;
+    }
+    char text[128];
+    sprintf_s(text, sizeof(text), "Copying %s", name);
+    set_status(text);
+    FILE *out = fopen(to, "wb");
+    bool ok = out && god_copy_file(&g_god, sector, size, out, g_copy_buffer, sizeof(g_copy_buffer), god_progress, 0);
+    if (out)
+        fclose(out);
+    if (!ok) {
+        DeleteFileA(to);
+        sprintf_s(g_error, sizeof(g_error), "Could not copy %s out of the Games on Demand package", name);
+        job->ok = false;
+        return false;
+    }
+    return true;
+}
+
+// Copies the package's files; writes its default.xex to `retail_xex` for the resource extraction.
+static bool install_from_god(const s_source &source, const char *retail_xex)
+{
+    if (!god_open(&g_god, source.header)) {
+        fail("Could not open the Games on Demand package");
+        return false;
+    }
+    set_status("Measuring...");
+    g_total_bytes = 0;
+    s_god_job measure = {k_install_dir, 0, true, true};
+    god_walk(&g_god, g_god.root_sector, g_god.root_size, god_install_visit, &measure);
+    if (!check_space(g_total_bytes)) {
+        god_close(&g_god);
+        g_state = _failed;
+        return false;
+    }
+    s_god_job copy = {k_install_dir, 0, false, true};
+    if (!god_walk(&g_god, g_god.root_sector, g_god.root_size, god_install_visit, &copy) || !copy.ok) {
+        god_close(&g_god);
+        if (!g_error[0])
+            strcpy_s(g_error, sizeof(g_error), "Copying the game's files failed");
+        g_state = _failed;
+        return false;
+    }
+    s_god_find xex = {"default.xex", 0, 0, false};
+    god_walk(&g_god, g_god.root_sector, g_god.root_size, god_find_entry, &xex);
+    FILE *out = xex.found ? fopen(retail_xex, "wb") : 0;
+    bool ok = out && god_copy_file(&g_god, xex.sector, xex.size, out, g_copy_buffer, sizeof(g_copy_buffer), 0, 0);
+    if (out)
+        fclose(out);
+    god_close(&g_god);
+    if (!ok || !is_retail_halo3(retail_xex)) {
+        DeleteFileA(retail_xex);
+        fail("The package's default.xex is not the expected Halo 3 release");
+        return false;
+    }
+    return true;
+}
+
 static DWORD WINAPI install(LPVOID)
 {
     const s_source &source = g_sources[g_selected];
@@ -335,29 +515,35 @@ static DWORD WINAPI install(LPVOID)
     CreateDirectoryA("hdd:\\Games", 0);
     CreateDirectoryA(k_install_dir, 0);
 
-    set_status("Measuring...");
     g_done_bytes = 0;
-    g_total_bytes = tree_size(source.path, 0);
-    // Room for what is not there yet (an interrupted install's files are skipped), and 64 MB to spare.
-    ULONGLONG present = tree_size(k_install_dir, 0);
-    ULONGLONG needed = g_total_bytes > present ? g_total_bytes - present : 0;
-    ULARGE_INTEGER free_bytes;
-    if (GetDiskFreeSpaceExA("hdd:\\", &free_bytes, 0, 0) && free_bytes.QuadPart < needed + (64ull << 20)) {
-        sprintf_s(g_error, sizeof(g_error), "Not enough space on the hard drive: %u MB needed, %u MB free",
-                  (unsigned)((needed >> 20) + 64), (unsigned)(free_bytes.QuadPart >> 20));
-        g_state = _failed;
-        return 0;
-    }
-    if (!copy_tree(source.path, k_install_dir, 0)) {
-        if (!g_error[0])
-            strcpy_s(g_error, sizeof(g_error), "Copying the game's files failed (is the hard drive full?)");
-        g_state = _failed;
-        return 0;
+    char retail_xex[MAX_PATH];
+    if (source.header[0]) {
+        sprintf_s(retail_xex, sizeof(retail_xex), "%s\\x360", k_install_dir);
+        CreateDirectoryA(retail_xex, 0);
+        sprintf_s(retail_xex, sizeof(retail_xex), "%s\\x360\\retail_default.xex", k_install_dir);
+        if (!install_from_god(source, retail_xex))
+            return 0;
+    } else {
+        set_status("Measuring...");
+        g_total_bytes = tree_size(source.path, 0);
+        if (!check_space(g_total_bytes)) {
+            g_state = _failed;
+            return 0;
+        }
+        if (!copy_tree(source.path, k_install_dir, 0)) {
+            if (!g_error[0])
+                strcpy_s(g_error, sizeof(g_error), "Copying the game's files failed (is the hard drive full?)");
+            g_state = _failed;
+            return 0;
+        }
+        sprintf_s(retail_xex, sizeof(retail_xex), "%s\\default.xex", source.path);
     }
 
     set_status("Reading the game's resources from your default.xex...");
-    sprintf_s(path, sizeof(path), "%s\\default.xex", source.path);
-    if (!extract_resources(path)) {
+    bool resources = extract_resources(retail_xex);
+    if (source.header[0])
+        DeleteFileA(retail_xex);   // the temporary copy out of the package
+    if (!resources) {
         fail("Could not read the resources from your default.xex");
         return 0;
     }
@@ -433,8 +619,6 @@ static void draw()
         text(24, y, "No retail Halo 3 found.", white);
         text(24, y + 32, "Put the Halo 3 disc in the drive, or copy the game's files", grey);
         text(24, y + 56, "(default.xex and maps\\) to a folder on the hard drive or a USB drive.", grey);
-        if (g_found_god)
-            text(24, y + 96, "A Games on Demand copy is installed: this version cannot read it yet.", accent);
         text(24, 318, "B  Back to the dashboard", grey);
         break;
     case _choose:
