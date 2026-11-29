@@ -32,8 +32,16 @@ static const struct { const char *name; DWORD address, size; } k_resources[] = {
     {"00", 0x83290000, 0x138},
 };
 static const DWORD k_image_base = 0x82000000;
-static const char *k_install_dir = "hdd:\\Games\\Halo 3 Open Source";
-static const char *k_install_launch = "\\Device\\Harddisk0\\Partition1\\Games\\Halo 3 Open Source\\default.xex";
+// Where it can install: the drive, its name for the user and its device (for launching).
+static const struct { const char *label, *root, *device; } k_targets[] = {
+    {"the hard drive", "hdd:", "\\Device\\Harddisk0\\Partition1"},
+    {"USB drive 1", "usb0:", "\\Device\\Mass0"},
+    {"USB drive 2", "usb1:", "\\Device\\Mass1"},
+};
+static const int k_target_count = sizeof(k_targets) / sizeof(k_targets[0]);
+static const char *k_install_folder = "Games\\Halo 3 Open Source";
+static char k_install_dir[MAX_PATH] = "hdd:\\Games\\Halo 3 Open Source";   // set from the chosen target
+static char g_install_launch[MAX_PATH];
 static const char *k_default_ini =
     "# Halo 3 Open Source settings: one NAME=value per line.\r\n"
     "# The console's memory does not yet fit the audio engine: sound is off until a later release.\r\n"
@@ -50,7 +58,7 @@ static void mount(const char *link, const char *device)
 }
 
 // ---- shared state between the screen and the worker ----------------------------------------------------------------
-enum e_state { _scanning, _no_source, _choose, _confirm, _installing, _done, _failed };
+enum e_state { _scanning, _no_source, _choose, _confirm, _installing, _done, _failed, _cancelled };
 struct s_source {
     char path[MAX_PATH];     // the copy: a folder, or for Games on Demand the 4D5307E6 folder
     char header[MAX_PATH];   // Games on Demand: the package's header file ("" for a folder or the disc)
@@ -64,6 +72,11 @@ static int g_selected;
 static char g_status[128] = "Looking for Halo 3...";
 static char g_error[192];
 static volatile ULONGLONG g_done_bytes, g_total_bytes;
+static int g_target;                          // index in k_targets
+static bool g_target_available[3] = {true};   // the hard drive; USB drives when present
+static bool g_multiplayer_only;               // leave the campaign levels out
+static int g_confirm_row;                     // the confirm screen's selected setting
+static volatile bool g_cancel;                // B while installing
 
 static void set_status(const char *text) { strncpy_s(g_status, sizeof(g_status), text, _TRUNCATE); }
 static void fail(const char *text)
@@ -202,7 +215,9 @@ static void consider_god(const char *title_dir, const char *where)
 
 static void consider(const char *dir, const char *where)
 {
-    if (g_source_count >= 16 || _stricmp(dir, k_install_dir) == 0)
+    size_t dir_length = strlen(dir), folder_length = strlen(k_install_folder);
+    if (g_source_count >= 16 ||
+        (dir_length >= folder_length && _stricmp(dir + dir_length - folder_length, k_install_folder) == 0))
         return;
     size_t length = strlen(dir);
     if (length >= 8 && _stricmp(dir + length - 8, "4D5307E6") == 0) {
@@ -253,6 +268,12 @@ static DWORD WINAPI scan(LPVOID)
     consider_god("usb1:\\Content\\0000000000000000\\4D5307E6", "USB");
     scan_tree("usb0:", "USB", 3);
     scan_tree("usb1:", "USB", 3);
+    for (int i = 1; i < k_target_count; ++i) {
+        char root[16];
+        sprintf_s(root, sizeof(root), "%s\\", k_targets[i].root);
+        ULARGE_INTEGER free_bytes;
+        g_target_available[i] = GetDiskFreeSpaceExA(root, &free_bytes, 0, 0) != 0;
+    }
     g_state = g_source_count ? _choose : _no_source;
     return 0;
 }
@@ -260,8 +281,18 @@ static DWORD WINAPI scan(LPVOID)
 // ---- install ---------------------------------------------------------------------------------------------------
 static unsigned char g_copy_buffer[8 << 20];   // large pieces: the source and the copy share the hard drive
 
+// maps\005_intro.map .. maps\130_epilogue.map: the campaign levels (mainmenu, shared and campaign.map stay).
+static bool is_campaign_level(const char *name)
+{
+    size_t n = strlen(name);
+    return n > 8 && name[0] >= '0' && name[0] <= '9' && name[1] >= '0' && name[1] <= '9' && name[2] >= '0' &&
+           name[2] <= '9' && name[3] == '_' && _stricmp(name + n - 4, ".map") == 0;
+}
+
 static bool skip_entry(const char *name, int depth)
 {
+    if (g_multiplayer_only && depth == 1 && is_campaign_level(name))
+        return true;
     return name[0] == '.' || name[0] == '$' || (depth == 0 && _stricmp(name, "default.xex") == 0) ||
            (depth == 0 && _stricmp(name, "x360") == 0) || (depth == 0 && _stricmp(name, "halo3_x360.ini") == 0) ||
            _stricmp(name, "nxeart") == 0;
@@ -333,6 +364,10 @@ static bool copy_file(const char *from, const char *to, ULONGLONG size)
             break;
         }
         g_done_bytes += read;
+        if (g_cancel) {
+            ok = false;
+            break;
+        }
     }
     CloseHandle(in);
     CloseHandle(out);
@@ -364,9 +399,8 @@ static bool copy_tree(const char *from, const char *to, int depth)
             sprintf_s(text, sizeof(text), "Copying %s", fd.cFileName);
             set_status(text);
             ok = copy_file(a, b, ((ULONGLONG)fd.nFileSizeHigh << 32) | fd.nFileSizeLow);
-            if (!ok) {
+            if (!ok && !g_cancel)
                 sprintf_s(g_error, sizeof(g_error), "Could not copy %s", a);
-            }
         }
     } while (ok && FindNextFileA(h, &fd));
     FindClose(h);
@@ -414,8 +448,10 @@ static bool check_space(ULONGLONG total)
     ULONGLONG present = tree_size(k_install_dir, 0);
     ULONGLONG needed = total > present ? total - present : 0;
     ULARGE_INTEGER free_bytes;
-    if (GetDiskFreeSpaceExA("hdd:\\", &free_bytes, 0, 0) && free_bytes.QuadPart < needed + (64ull << 20)) {
-        sprintf_s(g_error, sizeof(g_error), "Not enough space on the hard drive: %u MB needed, %u MB free",
+    char root[16];
+    sprintf_s(root, sizeof(root), "%s\\", k_targets[g_target].root);
+    if (GetDiskFreeSpaceExA(root, &free_bytes, 0, 0) && free_bytes.QuadPart < needed + (64ull << 20)) {
+        sprintf_s(g_error, sizeof(g_error), "Not enough space on %s: %u MB needed, %u MB free", k_targets[g_target].label,
                   (unsigned)((needed >> 20) + 64), (unsigned)(free_bytes.QuadPart >> 20));
         return false;
     }
@@ -423,7 +459,11 @@ static bool check_space(ULONGLONG total)
 }
 
 struct s_god_job { const char *to; int depth; bool measure; bool ok; };
-static void god_progress(void *, unsigned bytes) { g_done_bytes += bytes; }
+static bool god_progress(void *, unsigned bytes)
+{
+    g_done_bytes += bytes;
+    return !g_cancel;
+}
 
 // Measures (job->measure) or copies the package's files under one directory, as copy_tree does for a folder.
 static bool god_install_visit(void *user, const char *name, unsigned sector, unsigned size, bool is_dir)
@@ -462,7 +502,8 @@ static bool god_install_visit(void *user, const char *name, unsigned sector, uns
         fclose(out);
     if (!ok) {
         DeleteFileA(to);
-        sprintf_s(g_error, sizeof(g_error), "Could not copy %s out of the Games on Demand package", name);
+        if (!g_cancel)
+            sprintf_s(g_error, sizeof(g_error), "Could not copy %s out of the Games on Demand package", name);
         job->ok = false;
         return false;
     }
@@ -512,8 +553,11 @@ static DWORD WINAPI install(LPVOID)
 {
     const s_source &source = g_sources[g_selected];
     char path[MAX_PATH];
-    CreateDirectoryA("hdd:\\Games", 0);
+    char games[MAX_PATH];
+    sprintf_s(games, sizeof(games), "%s\\Games", k_targets[g_target].root);
+    CreateDirectoryA(games, 0);
     CreateDirectoryA(k_install_dir, 0);
+    g_error[0] = 0;
 
     g_done_bytes = 0;
     char retail_xex[MAX_PATH];
@@ -521,8 +565,11 @@ static DWORD WINAPI install(LPVOID)
         sprintf_s(retail_xex, sizeof(retail_xex), "%s\\x360", k_install_dir);
         CreateDirectoryA(retail_xex, 0);
         sprintf_s(retail_xex, sizeof(retail_xex), "%s\\x360\\retail_default.xex", k_install_dir);
-        if (!install_from_god(source, retail_xex))
+        if (!install_from_god(source, retail_xex)) {
+            if (g_cancel)
+                g_state = _cancelled;
             return 0;
+        }
     } else {
         set_status("Measuring...");
         g_total_bytes = tree_size(source.path, 0);
@@ -531,6 +578,10 @@ static DWORD WINAPI install(LPVOID)
             return 0;
         }
         if (!copy_tree(source.path, k_install_dir, 0)) {
+            if (g_cancel) {
+                g_state = _cancelled;
+                return 0;
+            }
             if (!g_error[0])
                 strcpy_s(g_error, sizeof(g_error), "Copying the game's files failed (is the hard drive full?)");
             g_state = _failed;
@@ -630,16 +681,27 @@ static void draw()
         }
         text(24, 318, "A  Install from this copy        B  Back to the dashboard", grey);
         break;
-    case _confirm:
-        text(24, y, "Install Halo 3 Open Source?", white);
-        text(24, y + 32, "From:", grey);
-        text(90, y + 32, g_sources[g_selected].path, white);
-        text(24, y + 58, "To:", grey);
-        text(90, y + 58, k_install_dir, white);
-        text(24, y + 96, "The game's files are copied from your copy (about 6 GB on the hard drive).", grey);
-        text(24, y + 120, "Nothing is changed in your copy.", grey);
-        text(24, 318, "A  Install        B  Back", grey);
+    case _confirm: {
+        text(24, y, "Install Halo 3 Open Source", white);
+        text(24, y + 30, "From:", grey);
+        text(100, y + 30, g_sources[g_selected].path, white);
+        const char *what = g_multiplayer_only ? "<  Multiplayer only (about 2.3 GB)  >" : "<  Everything (about 6.1 GB)  >";
+        char where[96];
+        sprintf_s(where, sizeof(where), "<  %s  >", k_targets[g_target].label);
+        if (g_confirm_row == 0)
+            fill(16, y + 64, k_width - 32, 26, 0xFF24405E);
+        if (g_confirm_row == 1)
+            fill(16, y + 94, k_width - 32, 26, 0xFF24405E);
+        text(24, y + 66, "Install:", grey);
+        text(100, y + 66, what, g_confirm_row == 0 ? white : grey);
+        text(24, y + 96, "To:", grey);
+        text(100, y + 96, where, g_confirm_row == 1 ? white : grey);
+        text(24, y + 136, g_multiplayer_only ? "The campaign levels are left out; run the installer again to add them."
+                                             : "The campaign and multiplayer maps are copied from your copy.", grey);
+        text(24, y + 160, "Nothing is changed in your copy.", grey);
+        text(24, 318, "A  Install      B  Back      Up/Down, Left/Right  Change", grey);
         break;
+    }
     case _installing: {
         text(24, y, g_status, white);
         ULONGLONG total = g_total_bytes ? g_total_bytes : 1;
@@ -649,6 +711,7 @@ static void draw()
         char line[96];
         sprintf_s(line, sizeof(line), "%u of %u MB", (unsigned)(g_done_bytes >> 20), (unsigned)(total >> 20));
         text(24, y + 70, line, grey);
+        text(24, 318, g_cancel ? "Stopping..." : "B  Cancel (copied files are kept)", grey);
         break;
     }
     case _done:
@@ -656,6 +719,11 @@ static void draw()
         text(24, y + 30, k_install_dir, accent);
         text(24, y + 66, "Aurora lists it with your games after its next scan.", grey);
         text(24, 318, "A  Play now        B  Back to the dashboard", grey);
+        break;
+    case _cancelled:
+        text(24, y, "The install was cancelled.", white);
+        text(24, y + 30, "The files copied so far are kept: run the installer again to continue.", grey);
+        text(24, 318, "A  Start over      B  Back to the dashboard", grey);
         break;
     case _failed:
         text(24, y, "The install stopped:", white);
@@ -721,16 +789,40 @@ int main()
             if (pressed & XINPUT_GAMEPAD_A)
                 g_state = _confirm;
         } else if (state == _confirm) {
+            if (pressed & (XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN))
+                g_confirm_row ^= 1;
+            if (pressed & (XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_RIGHT)) {
+                if (g_confirm_row == 0) {
+                    g_multiplayer_only = !g_multiplayer_only;
+                } else {
+                    int step = (pressed & XINPUT_GAMEPAD_DPAD_RIGHT) ? 1 : k_target_count - 1;
+                    do
+                        g_target = (g_target + step) % k_target_count;
+                    while (!g_target_available[g_target]);
+                }
+            }
             if (pressed & XINPUT_GAMEPAD_A) {
+                sprintf_s(k_install_dir, sizeof(k_install_dir), "%s\\%s", k_targets[g_target].root, k_install_folder);
+                sprintf_s(g_install_launch, sizeof(g_install_launch), "%s\\%s\\default.xex", k_targets[g_target].device,
+                          k_install_folder);
+                g_cancel = false;
+                g_done_bytes = g_total_bytes = 0;
                 g_state = _installing;
                 CreateThread(0, 0, install, 0, 0, 0);
             } else if (pressed & XINPUT_GAMEPAD_B) {
                 g_state = _choose;
             }
+        } else if (state == _installing) {
+            if (pressed & XINPUT_GAMEPAD_B)
+                g_cancel = true;
+        } else if (state == _cancelled) {
+            if (pressed & XINPUT_GAMEPAD_A)
+                g_state = _choose;
         } else if (state == _done && (pressed & XINPUT_GAMEPAD_A)) {
-            XLaunchNewImage(k_install_launch, 0);
+            XLaunchNewImage(g_install_launch, 0);
         }
-        if ((pressed & XINPUT_GAMEPAD_B) && (state == _choose || state == _no_source || state == _done || state == _failed))
+        if ((pressed & XINPUT_GAMEPAD_B) &&
+            (state == _choose || state == _no_source || state == _done || state == _failed || state == _cancelled))
             XLaunchNewImage(XLAUNCH_KEYWORD_DEFAULT_APP, 0);
 
         // compose the picture on the CPU, then stretch it over the screen

@@ -188,17 +188,18 @@ static bool god_walk(s_god *god, unsigned sector, unsigned size, god_visit visit
     return ok;
 }
 
-// Copies the file at (sector, size) to `out` with `buffer` as scratch; `progress(user, bytes)` after each piece.
+// Copies the file at (sector, size) to `out` with `buffer` as scratch; `progress(user, bytes)` after each piece, which
+// stops the copy (false) when it returns false.
 static bool god_copy_file(s_god *god, unsigned sector, unsigned size, FILE *out, unsigned char *buffer, unsigned buffer_size,
-                          void (*progress)(void *, unsigned), void *user)
+                          bool (*progress)(void *, unsigned), void *user)
 {
     unsigned long long offset = (unsigned long long)sector * 0x800;
     while (size) {
         unsigned take = size < buffer_size ? size : buffer_size;
         if (!god_read(god, offset, buffer, take) || fwrite(buffer, 1, take, out) != take)
             return false;
-        if (progress)
-            progress(user, take);
+        if (progress && !progress(user, take))
+            return false;
         offset += take;
         size -= take;
     }
