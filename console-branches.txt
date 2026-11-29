@@ -65,14 +65,19 @@ include/gpu_particle/shader_slot_types.h|s_gpu_global_shader() = default;
 include/gpu_particle/common_gpu.h|constexpr common_gpu_vertex_buffer() : c_rasterizer_vertex_buffer(), xenon_buffer(), address(0), format(0), element_count(0), element_size(0) {}
 include/rasterizer/rasterizer_vertex_buffer.h|constexpr c_rasterizer_vertex_buffer() : m_declaration(0), m_vertex_stride(0), m_vertex_count(0), m_d3d_buffer() {}
 
-# Whole files (path|*): the GPU shader table headers, whose portable branches only add constexpr constructors (clang
-# brace-initializes the tables through them); without them the types stay aggregates and the units' portable tables
-# brace-initialize them with the XDK compiler. phys_chain_schema_types.h is all field-order pairs for little-endian hosts.
+# Whole files (path|*): the GPU shader tables are brace-initialized aggregates in the console branches of their
+# headers and units, and constexpr constructors in the portable ones; the two must match, and only the console
+# form compiles with the XDK compiler. phys_chain_schema_types.h is all field-order pairs for little-endian hosts.
 include/gpu_particle/common_gpu.h|*
 include/gpu_particle/constant_table_types.h|*
 include/gpu_particle/gpu_buffer.h|*
 include/gpu_particle/light_volume_gpu_globals.h|*
 include/gpu_particle/shader_slot_types.h|*
+tu/blamlibxbox/effects.cpp|*
+tu/blamlibxbox/particle_system.cpp|*
+tu/graphicslibxbox/contrail_gpu.cpp|*
+tu/graphicslibxbox/light_volume_gpu.cpp|*
+tu/graphicslibxbox/particle_block.cpp|*
 include/phys/phys_chain_schema_types.h|*
 
 # Found by the audit's look at the comment above each guard.
@@ -80,17 +85,3 @@ include/items/projectile_definitions.h|struct { unsigned short targeting_flags_u
 include/phys/phys_schema.h|#define PHYS_SCHEMA_TAG_OFFSET 3
 include/items/projectile_definitions.h|*
 include/phys/phys_shift_solver_results_schema.h|*
-
-# The particle units' static shader tables and constants: the portable branch brace-initializes types with base classes (C++11); the console branch leaves them to the retail image, which the link fills per datum (port/probe/fill). Data only: the particle code itself takes the portable branch.
-tu/blamlibxbox/effects.cpp|extern "C" {
-tu/graphicslibxbox/contrail_gpu.cpp|extern "C" {
-tu/graphicslibxbox/light_volume_gpu.cpp|extern "C" {
-tu/graphicslibxbox/particle_block.cpp|extern "C" {
-
-# The particle vertex buffer globals: brace-initialized through constructors in the portable branch; data at known retail addresses, filled by the link.
-tu/graphicslibxbox/contrail_gpu.cpp|common_gpu_vertex_buffer g_contrail_gpu_vertex_buffer = { 0x12, 0x10, 0xa0 };
-tu/graphicslibxbox/light_volume_gpu.cpp|common_gpu_vertex_buffer g_light_volume_gpu_buffer = { 0x1d, 0x10, 0xa0 };
-tu/graphicslibxbox/particle_block.cpp|common_gpu_vertex_buffer g_particle_gpu_vertex_buffer = { 0x10, 0x10, 0x1c0 };
-
-# The contrail frame vertex buffer: as above.
-tu/graphicslibxbox/contrail_gpu.cpp|s_gpu_buffer g_contrail_frame_vertex_buffer = { 0x13, 0x10, 0xa0 };
