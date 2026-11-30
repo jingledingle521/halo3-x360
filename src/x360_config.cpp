@@ -13,7 +13,8 @@
 
 namespace {
 
-enum { k_max_settings = 32, k_max_name = 32, k_max_value = 224, k_max_file = 8192 };
+// Values up to 2 KB: HALO3_INPUT_SCRIPT lines are long (a value too long for the table is dropped whole).
+enum { k_max_settings = 32, k_max_name = 32, k_max_value = 2048, k_max_file = 16384 };
 
 struct s_setting {
     char name[k_max_name];
