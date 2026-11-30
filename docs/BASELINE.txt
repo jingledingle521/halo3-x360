@@ -1,13 +1,13 @@
-upstream 684c2ae
+upstream 26213e5
 units OK 1090
 units SKIP 6
-undefined 199
-generated alias 5
+undefined 2937
+generated alias 35
+generated fill 1538
 generated joined 2
-generated kept 38
-generated retail 4650
-generated stub 608
-generated thunk 3
-generated tls 2
-generated zero-unknown 2
+generated literal 2842
+generated pool 1
+generated stub 44
+generated thunk 6
+generated zero-unknown 7
 dropped-pointers 0
