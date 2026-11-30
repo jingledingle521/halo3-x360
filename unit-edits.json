@@ -197,7 +197,7 @@
   },
   {
     "unit": "port/sdk/online/lan.c",
-    "why": "C99 compound literals; the file is compiled as C++03 here. Also: 16 sockets x 64 queued datagrams x 1264 bytes is 1.3 MB of receive queues; the console has only a few megabytes outside the game's fixed 444 MB block (found on hardware: the rasterizer could not allocate a 164 KB vertex buffer). 16 queued datagrams per socket. LAN_SOCKET_LIMIT 16 -> 6 (console memory, docs/MEMORY.md): Halo 3 opens two sockets.",
+    "why": "C99 compound literals; the file is compiled as C++03 here. Also: 16 sockets x 64 queued datagrams x 1264 bytes is 1.3 MB of receive queues; the console has only a few megabytes outside the game's fixed 444 MB block (found on hardware: the rasterizer could not allocate a 164 KB vertex buffer). 16 queued datagrams per socket. LAN_SOCKET_LIMIT 16 -> 6 (console memory, docs/MEMORY.md): Halo 3 opens two sockets. Diagnostics (HALO3_LAN_LOG): the first 40 frames the console hears and its first 10 broadcasts are logged (the PC did not see a console-hosted game, 2026-11-29). Cross-play byte order (2026-11-29, console with the PC build v0.8.14): XNADDR fields and the VDP size are kept little-endian, the PC's representation, because both travel as raw memory (a PC host refused the console's join as address-invalid; the console dropped the PC's VDP).",
     "edits": [
       {
         "regex": "[(]port_lan_address[)]\\s*[{]\\s*([^{};\\n]*?)\\s*[}]",
@@ -213,6 +213,41 @@
         "find": "#define LAN_SOCKET_LIMIT 16",
         "count": 1,
         "replace": "#define LAN_SOCKET_LIMIT 6 // console memory: Halo 3 opens two (network_link.cpp: ports 1000 and 1001); 20 KB each"
+      },
+      {
+        "find": "static void receive_frame(const u8 *wire, u32 size, u32 address, u16 port, u64 now, const u8 *relay_mac)\n{\n    lan_frame frame;\n    if (!frame_decode(wire, size, &frame) || !console_mac_valid(xnaddr_mac(frame.xnaddr)))\n        return;\n",
+        "count": 1,
+        "replace": "static void receive_frame(const u8 *wire, u32 size, u32 address, u16 port, u64 now, const u8 *relay_mac)\n{\n    lan_frame frame;\n    int decoded = frame_decode(wire, size, &frame);\n    {   // x360 diagnostics (HALO3_LAN_LOG): the first frames this console hears, broadcasts included, so a\n        // System Link game the other side cannot see shows whether anything arrives at all\n        static u32 x360_heard;\n        if (g_lan.log && x360_heard < 40) {\n            x360_heard++;\n            lan_text t = { { 0 }, 0 };\n            text_add(&t, \"system link: heard \");\n            text_number(&t, size);\n            text_add(&t, \" bytes from \");\n            text_endpoint(&t, address, port);\n            if (decoded) {\n                text_add(&t, \" kind \");\n                text_number(&t, frame.kind);\n                text_add(&t, \" to title port \");\n                text_number(&t, frame.destination_port);\n            } else {\n                text_add(&t, \" (not a System Link frame)\");\n            }\n            lan_log(&t);\n        }\n    }\n    if (!decoded || !console_mac_valid(xnaddr_mac(frame.xnaddr)))\n        return;\n"
+      },
+      {
+        "find": "            for (int i = 0; i < g_lan.target_count; i++)\n                frame_send_numbered(sequence, LAN_KIND_BROADCAST, s->port, to.port, 0, data, (u32)size,\n                    g_lan.targets[i].address, g_lan.targets[i].port);\n",
+        "count": 1,
+        "replace": "            for (int i = 0; i < g_lan.target_count; i++)\n                frame_send_numbered(sequence, LAN_KIND_BROADCAST, s->port, to.port, 0, data, (u32)size,\n                    g_lan.targets[i].address, g_lan.targets[i].port);\n            {   // x360 diagnostics (HALO3_LAN_LOG): the first broadcasts the title sends, and where to\n                static u32 x360_broadcasts;\n                if (g_lan.log && x360_broadcasts < 10) {\n                    x360_broadcasts++;\n                    lan_text t = { { 0 }, 0 };\n                    text_add(&t, \"system link: broadcast \");\n                    text_number(&t, (u32)size);\n                    text_add(&t, \" bytes from title port \");\n                    text_number(&t, s->port);\n                    text_add(&t, \" to title port \");\n                    text_number(&t, to.port);\n                    text_add(&t, \", \");\n                    text_number(&t, (u32)g_lan.target_count);\n                    text_add(&t, \" targets, first \");\n                    if (g_lan.target_count > 0)\n                        text_endpoint(&t, g_lan.targets[0].address, g_lan.targets[0].port);\n                    lan_log(&t);\n                }\n            }\n"
+      },
+      {
+        "find": "static void store16(void *p, u16 v) { copy(p, &v, 2); }\n",
+        "count": 1,
+        "replace": "static void store16(void *p, u16 v) { copy(p, &v, 2); }\n\n// x360 (cross-play with the PC builds): two things travel as raw memory, so their byte order is the PC's on the wire.\n// - An XNADDR's ina, inaOnline and wPortOnline: lan.c keeps them in host order (store32), and the game sends whole\n//   XNADDRs inside its messages (write_secure_address: join requests, host addresses). A PC's are little-endian; the\n//   console keeps them little-endian too (xn_load / xn_store), or a PC host refuses its join (address-invalid).\n// - A VDP datagram's leading game-data size (network_link.cpp writes it as a native WORD): little-endian on the wire,\n//   swapped as it leaves and arrives (x360_vdp_swap), or each side drops the other's VDP as malformed.\n// Only the console's compiler takes the swaps; on a little-endian host both are the identity.\n#if defined(_XBOX) && !defined(__clang__)\nstatic u16 x360_swap16(u16 v) { return (u16)((v >> 8) | (v << 8)); }\nstatic u32 x360_swap32(u32 v) { return (v >> 24) | ((v >> 8) & 0xff00u) | ((v << 8) & 0xff0000u) | (v << 24); }\nstatic void x360_vdp_swap(u8 *data) { u8 t = data[0]; data[0] = data[1]; data[1] = t; }\n#else\nstatic u16 x360_swap16(u16 v) { return v; }\nstatic u32 x360_swap32(u32 v) { return v; }\nstatic void x360_vdp_swap(u8 *data) { (void)data; }\n#endif\nstatic u32 xn_load32(const void *p) { return x360_swap32(load32(p)); }\nstatic u16 xn_load16(const void *p) { return x360_swap16(load16(p)); }\nstatic void xn_store32(void *p, u32 v) { store32(p, x360_swap32(v)); }\nstatic void xn_store16(void *p, u16 v) { store16(p, x360_swap16(v)); }\n"
+      },
+      {
+        "regex": "\\b(load|store)(16|32)\\((?=[^;()]*XNADDR_(?:INA_ONLINE|INA|PORT_ONLINE)\\b)",
+        "count": 28,
+        "replace": "xn_\\1\\2("
+      },
+      {
+        "find": "// A VDP datagram starts with the size of its game data (the title's WORD, in its own byte order), voice follows.\nstatic int vdp_valid(const u8 *data, u32 size)\n{\n    return size >= 2 && load16(data) <= size - 2;\n}\n",
+        "count": 1,
+        "replace": "// A VDP datagram starts with the size of its game data (the title's WORD, in its own byte order), voice follows.\nstatic int vdp_valid(const u8 *data, u32 size)\n{\n    return size >= 2 && load16(data) <= size - 2;\n}\n\n// x360: a received VDP datagram with its size in host order (the wire's is little-endian), for vdp_valid and the title\nstatic u8 g_x360_vdp_in[PORT_LAN_MAX_DATAGRAM];\nstatic const u8 *x360_vdp_from_wire(const u8 *payload, u32 size)\n{\n    copy(g_x360_vdp_in, payload, size);\n    x360_vdp_swap(g_x360_vdp_in);\n    return g_x360_vdp_in;\n}\n"
+      },
+      {
+        "find": "    case LAN_KIND_UDP:\n    case LAN_KIND_VDP:\n        // a peer that reaches this console with a key it registered is mapped (the host learns its clients so)\n",
+        "count": 1,
+        "replace": "    case LAN_KIND_UDP:\n    case LAN_KIND_VDP:\n        if (frame.kind == LAN_KIND_VDP && frame.payload_size >= 2 && frame.payload_size <= PORT_LAN_MAX_DATAGRAM)\n            frame.payload = x360_vdp_from_wire(frame.payload, frame.payload_size); // x360: the size in host order\n        // a peer that reaches this console with a key it registered is mapped (the host learns its clients so)\n"
+      },
+      {
+        "find": "                int sent_frame = frame_send_peer(kind, s->port, to.port, peer->kid, data, (u32)size, peer->xnaddr, now);\n",
+        "count": 1,
+        "replace": "                const void *wire_data = data;\n                u8 x360_vdp_out[PORT_LAN_MAX_DATAGRAM];\n                if (kind == LAN_KIND_VDP) { // x360: the size little-endian on the wire\n                    copy(x360_vdp_out, data, (u32)size);\n                    x360_vdp_swap(x360_vdp_out);\n                    wire_data = x360_vdp_out;\n                }\n                int sent_frame = frame_send_peer(kind, s->port, to.port, peer->kid, wire_data, (u32)size, peer->xnaddr, now);\n"
       }
     ]
   },
@@ -663,6 +698,81 @@
         "find": "    waves_state *state = &g_states[index];\n",
         "count": 1,
         "replace": "    waves_state *states = waves_states();\n    if (states == 0)\n        return 0;\n    waves_state *state = &states[index];\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/network_search.cpp",
+    "why": "Plain `#if defined(__clang__)` guards are left alone by tools/prepare.py (they usually choose compiler syntax). These choose data or behaviour: the console branch reaches globals through the retail image's layout (network_search: search/transport/squad globals off transport_startup_state; the networking UI globals at -0x120 from the matchmaking progress), calls entity promotion without its gamestate index, or leaves out melee-death knockback. The portable build places globals on their own, so the console takes the portable branch. Found 2026-11-29: opening the System Link game browser crashed in network_search_begin (null allocator).",
+    "edits": [
+      {
+        "find": "#if defined(__clang__)\n  bool result = transport_startup_state.initialized && transport_startup_state.started;\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing data, not syntax; docs/PORTABLE.md)\n  bool result = transport_startup_state.initialized && transport_startup_state.started;\n"
+      },
+      {
+        "find": "#if defined(__clang__)\n  s_network_broadcast_search_globals &g = g_broadcast_search_globals;\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing data, not syntax; docs/PORTABLE.md)\n  s_network_broadcast_search_globals &g = g_broadcast_search_globals;\n"
+      },
+      {
+        "find": "#if defined(__clang__)\n  s_available_squad_globals &g = g_network_search_globals;\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing data, not syntax; docs/PORTABLE.md)\n  s_available_squad_globals &g = g_network_search_globals;\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/interfacelibxbox/gui_location_manager.cpp",
+    "why": "Plain `#if defined(__clang__)` guards are left alone by tools/prepare.py (they usually choose compiler syntax). These choose data or behaviour: the console branch reaches globals through the retail image's layout (network_search: search/transport/squad globals off transport_startup_state; the networking UI globals at -0x120 from the matchmaking progress), calls entity promotion without its gamestate index, or leaves out melee-death knockback. The portable build places globals on their own, so the console takes the portable branch. Found 2026-11-29: opening the System Link game browser crashed in network_search_begin (null allocator).",
+    "edits": [
+      {
+        "find": "#if defined(__clang__)\n    // The port places each global on its own, so the networking globals are not 0x120 below the progress.\n    if (g_user_interface_networking_globals.start_pending)\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing data, not syntax; docs/PORTABLE.md)\n    // The port places each global on its own, so the networking globals are not 0x120 below the progress.\n    if (g_user_interface_networking_globals.start_pending)\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/interfacelibxbox/user_interface_networking.cpp",
+    "why": "Plain `#if defined(__clang__)` guards are left alone by tools/prepare.py (they usually choose compiler syntax). These choose data or behaviour: the console branch reaches globals through the retail image's layout (network_search: search/transport/squad globals off transport_startup_state; the networking UI globals at -0x120 from the matchmaking progress), calls entity promotion without its gamestate index, or leaves out melee-death knockback. The portable build places globals on their own, so the console takes the portable branch. Found 2026-11-29: opening the System Link game browser crashed in network_search_begin (null allocator).",
+    "edits": [
+      {
+        "find": "#if defined(__clang__)\n    // The port places each global on its own, so the networking globals are not 0x120 below the progress.\n    return &g_user_interface_networking_globals;\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing data, not syntax; docs/PORTABLE.md)\n    // The port places each global on its own, so the networking globals are not 0x120 below the progress.\n    return &g_user_interface_networking_globals;\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/simulation_queue_entities.cpp",
+    "why": "Plain `#if defined(__clang__)` guards are left alone by tools/prepare.py (they usually choose compiler syntax). These choose data or behaviour: the console branch reaches globals through the retail image's layout (network_search: search/transport/squad globals off transport_startup_state; the networking UI globals at -0x120 from the matchmaking progress), calls entity promotion without its gamestate index, or leaves out melee-death knockback. The portable build places globals on their own, so the console takes the portable branch. Found 2026-11-29: opening the System Link game browser crashed in network_search_begin (null allocator).",
+    "edits": [
+      {
+        "find": "#if defined(__clang__)\n                definition->promote_game_entity_to_authority(gamestate_index);\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing data, not syntax; docs/PORTABLE.md)\n                definition->promote_game_entity_to_authority(gamestate_index);\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/objectslibxbox/biped_dead_motor_program.cpp",
+    "why": "Plain `#if defined(__clang__)` guards are left alone by tools/prepare.py (they usually choose compiler syntax). These choose data or behaviour: the console branch reaches globals through the retail image's layout (network_search: search/transport/squad globals off transport_startup_state; the networking UI globals at -0x120 from the matchmaking progress), calls entity promotion without its gamestate index, or leaves out melee-death knockback. The portable build places globals on their own, so the console takes the portable branch. Found 2026-11-29: opening the System Link game browser crashed in network_search_begin (null allocator).",
+    "edits": [
+      {
+        "find": "#if defined(__clang__)\nstatic __forceinline float biped_dead_velocity_magnitude_squared(const real_vector3d &velocity);\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing data, not syntax; docs/PORTABLE.md)\nstatic __forceinline float biped_dead_velocity_magnitude_squared(const real_vector3d &velocity);\n"
+      },
+      {
+        "find": "#if defined(__clang__)\n        // Melee death applies knockback directly to the live rigid bodies.\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing data, not syntax; docs/PORTABLE.md)\n        // Melee death applies knockback directly to the live rigid bodies.\n"
+      },
+      {
+        "find": "#if defined(__clang__)\n        float body_speed_squared = biped_dead_velocity_magnitude_squared(body_velocity);\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing data, not syntax; docs/PORTABLE.md)\n        float body_speed_squared = biped_dead_velocity_magnitude_squared(body_velocity);\n"
       }
     ]
   }

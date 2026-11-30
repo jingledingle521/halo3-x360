@@ -84,6 +84,17 @@ extern "C" int lan_host_open(unsigned short port, lan_host_socket *socket_out)
         NetDll_closesocket(k_caller_title, s);
         return LAN_HOST_FAILED;
     }
+    // Plain UDP with a PC: the console's network stack delivers only XNet-secured traffic to a title's socket unless
+    // the socket is marked insecure (option 0x5801, as console homebrew that talks to PCs sets it). Without it the
+    // console sent its System Link broadcasts but heard nothing at all from the PC (2026-11-29).
+    {
+        BOOL insecure = TRUE;
+        int marked = NetDll_setsockopt(k_caller_title, s, SOL_SOCKET, 0x5801, (const char *)&insecure, sizeof(insecure));
+        char text[96];
+        sprintf_s(text, sizeof(text), "x360: system link socket on port %u marked insecure: %s (%d)", (unsigned)port,
+                  marked == 0 ? "ok" : "refused", marked == 0 ? 0 : NetDll_WSAGetLastError());
+        lan_host_log(text);
+    }
     if (NetDll_bind(k_caller_title, s, (const struct sockaddr *)&local, sizeof(local)) != 0) {
         int error = NetDll_WSAGetLastError();
         NetDll_closesocket(k_caller_title, s);
