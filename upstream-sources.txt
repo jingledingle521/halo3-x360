@@ -29,3 +29,5 @@ port/sdk/xhv/xhv_codec.c|/TP /O1 /FIx360_clang_compat.h /FIport/sdk/runtime/port
 port/sdk/online/lan.c|/TP /O1 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
 port/sdk/online/xnet.c|/TP /O1 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
 port/sdk/online/winsock_offline.cpp|/TP /O1 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+# upstream 3363fe1: game code calls these (s_camera_effect_interpolation::sample, render_interpolation_apply, port_sim_scenario_tick)
+port/probe/extra/sim_noop.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h

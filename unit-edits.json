@@ -205,9 +205,9 @@
         "replace": "x360_make<port_lan_address>(\\1)"
       },
       {
-        "find": "#define LAN_INBOX_SLOTS 64",
+        "find": "#define LAN_INBOX_SLOTS 512",
         "count": 1,
-        "replace": "#define LAN_INBOX_SLOTS 16"
+        "replace": "#define LAN_INBOX_SLOTS 32 // console memory: upstream's 512 (v0.8.14, burst drops on busy PC hosts) is 10 MB at 16 sockets; 6 sockets x 32 here is about 240 KB"
       },
       {
         "find": "#define LAN_SOCKET_LIMIT 16",
@@ -387,7 +387,7 @@
     "configs": [
       "portable"
     ],
-    "why": "std::_String_base (XDK 6130 C++ library) does not exist in this XDK's library; its two throw helpers are free functions there.",
+    "why": "std::_String_base (XDK 6130 C++ library) does not exist in this XDK's library; its two throw helpers are free functions there. The Waves preset registration (svf register_filter_state) returns other than 1 on some console boots (the eq4m effect, 0.8.15 build, with 6 MB free), which halted with the disc-unreadable screen: retried four times and logged; on a last failure the effect is kept with its default filter.",
     "edits": [
       {
         "find": "std::_String_base::_Xran()",
@@ -398,6 +398,16 @@
         "find": "std::_String_base::_Xlen()",
         "count": 1,
         "replace": "std::_Xlength_error(\"string too long\")"
+      },
+      {
+        "find": "            if (state_variable_filter_effect_register_filter_state()(effect->filter_state, section_data, 0) != 1)\n                main_halt_and_display_errors();\n",
+        "count": 1,
+        "replace": "            {\n                // x360: the Waves preset registration fails on some boots of the console (not in Xenia); retried,\n                // logged, and on a last failure the filter keeps its defaults instead of the disc-unreadable halt.\n                long registered = 0;\n                for (int attempt = 0; attempt < 4; attempt++) {\n                    registered = state_variable_filter_effect_register_filter_state()(effect->filter_state, section_data, 0);\n                    if (registered == 1)\n                        break;\n                    x360_net_logf(\"waves: %s preset %s (%lu bytes) registration returned %ld (attempt %d)\", name, context,\n                        section_size, registered, attempt + 1);\n                    Sleep(5);\n                }\n            }\n"
+      },
+      {
+        "find": "// @address 0x2f7de0 state_variable_filter_initialize_effect\n",
+        "count": 1,
+        "replace": "extern \"C\" void x360_net_logf(const char *format, ...); // x360: src/x360_host.cpp\n// @address 0x2f7de0 state_variable_filter_initialize_effect\n"
       }
     ]
   },
@@ -420,7 +430,7 @@
     "configs": [
       "portable"
     ],
-    "why": "Braced temporaries (C++11): the same values through a named aggregate.",
+    "why": "Braced temporaries (C++11): the same values through a named aggregate. C++11 syntax from upstream 3363fe1 (brace initialization, a default member initializer) written for C++03.",
     "edits": [
       {
         "find": "sun_color = real_vector4d{{color.red, color.green, color.blue, 0.0f}};",
@@ -431,6 +441,11 @@
         "find": "sun_direction = real_vector4d{{direction.i, direction.j, direction.k, 0.0f}};",
         "count": 1,
         "replace": "{ real_vector4d x360_value = {{direction.i, direction.j, direction.k, 0.0f}}; sun_direction = x360_value; }"
+      },
+      {
+        "find": "struct s_render_structure_instance_part_context\n{\n    long bsp_index = NONE;\n",
+        "count": 1,
+        "replace": "struct s_render_structure_instance_part_context\n{\n    s_render_structure_instance_part_context() : bsp_index(NONE) {}\n    long bsp_index;\n"
       }
     ]
   },
@@ -463,11 +478,6 @@
         "find": "// blamlibxbox/main.obj: from the records 0x80278 0x84820 0x84af0 0xa3ea0 0x126b38 0x13f858 0x13f958 0x141ea0 0x142720 0x192420 0x1a8388 0x1a8398 0x1a83e8 0x1a8480 0x1a8838 0x1a8a08 0x1a8ed8 0x1a9678 0x1a9790 0x1a9940 0x1a9a68 0x1a9c08 0x1a9c70 0x1a9cd0 0x1a9da8 0x1a9e28 0x1a9f50 0x1a9fd8 0x1aa040 0x1aa0f0 0x1aa1d0 0x1aa240 0x1aa2e8 0x1aa350 0x1aa498 0x1aab08 0x1aac60 0x1aad00 0x1aade0 0x1aae88 0x1aaec0 0x1aaf60 0x1aaf78 0x1acce8 0x1acf10 0x1ad0f0 0x1ad158 0x1ad2d8 0x1ad470 0x1b2f48 0x1ba700 0x1ba720 0x1ba740 0x1e4828 0x1e4900 0x1e4a28 0x1e4a40 0x1e4c00 0x1e4ca8 0x1e4e30 0x1e7420 0x1f0630 0x211690 0x211810 0x211ab8 0x2197d0 0x2261a8 0x2263b8 0x2a7050 0x2a7188 0x2a74f0 0x2a7678 0x2a83c8 0x2a84e8 0x2a8798 0x2a8a60 0x2a8cc0 0x2a8da0 0x2a8e70 0x2a8f10 0x2a9058 0x2a9198 0x2a9308 0x2a9458 0x2a95a0 0x2a9708 0x2a9798 0x2a9898 0x2a9938 0x2a9b70 0x2a9e58 0x2a9f28 0x2aa040 0x2ff870 0x2ff8d8 0x44a9d8 0x46b000\n",
         "count": 1,
         "replace": "extern \"C\" volatile unsigned x360_probe[8];\n// blamlibxbox/main.obj: from the records 0x80278 0x84820 0x84af0 0xa3ea0 0x126b38 0x13f858 0x13f958 0x141ea0 0x142720 0x192420 0x1a8388 0x1a8398 0x1a83e8 0x1a8480 0x1a8838 0x1a8a08 0x1a8ed8 0x1a9678 0x1a9790 0x1a9940 0x1a9a68 0x1a9c08 0x1a9c70 0x1a9cd0 0x1a9da8 0x1a9e28 0x1a9f50 0x1a9fd8 0x1aa040 0x1aa0f0 0x1aa1d0 0x1aa240 0x1aa2e8 0x1aa350 0x1aa498 0x1aab08 0x1aac60 0x1aad00 0x1aade0 0x1aae88 0x1aaec0 0x1aaf60 0x1aaf78 0x1acce8 0x1acf10 0x1ad0f0 0x1ad158 0x1ad2d8 0x1ad470 0x1b2f48 0x1ba700 0x1ba720 0x1ba740 0x1e4828 0x1e4900 0x1e4a28 0x1e4a40 0x1e4c00 0x1e4ca8 0x1e4e30 0x1e7420 0x1f0630 0x211690 0x211810 0x211ab8 0x2197d0 0x2261a8 0x2263b8 0x2a7050 0x2a7188 0x2a74f0 0x2a7678 0x2a83c8 0x2a84e8 0x2a8798 0x2a8a60 0x2a8cc0 0x2a8da0 0x2a8e70 0x2a8f10 0x2a9058 0x2a9198 0x2a9308 0x2a9458 0x2a95a0 0x2a9708 0x2a9798 0x2a9898 0x2a9938 0x2a9b70 0x2a9e58 0x2a9f28 0x2aa040 0x2ff870 0x2ff8d8 0x44a9d8 0x46b000\n"
-      },
-      {
-        "find": "void main_loop_body()\n{\n    input_update();\n    input_abstraction_update();\n    global_preferences_update();\n    async_idle();\n    if (g_global_preferences_close_state.task != -1)\n    {\n        if (g_global_preferences_close_state.done.peek())\n            g_global_preferences_close_state.task = -1;\n    }\n    else if (g_global_preferences_close_state.requested)\n    {\n        s_async_task task;\n        memset(&task, 0, sizeof(task));\n        g_global_preferences_close_state.task = async_task_add_ex(_async_priority_blocking_generic, &task,\n            _async_category_none, close_file_callback,\n            &g_global_preferences_close_state.done, true);\n        if (g_global_preferences_close_state.task != -1)\n            g_global_preferences_close_state.requested = false;\n    }\n    cache_files_windows_idle();\n    cache_files_windows_process_loading_requests();\n    long listener_index = 0;\n    // match: 0x1a8ed8: signed address comparison keeps cmpw at the listener loop back edge.\n    for (s_game_state_proc_entry *entry = g_game_state_procs.entries;\n        (intptr_t)entry < (intptr_t)(g_game_state_procs.entries + NUMBEROF(g_game_state_procs.entries)); ++entry, ++listener_index)\n        if ((1 << (listener_index & 31)) & g_game_state_procs.active[listener_index >> 5])\n            entry->handler->update(entry->buffer);\n    main_loop_process_global_state_changes();\n    tag_resource_update(g_geometry_globals.manager);\n    if (!shell_application_is_paused())\n    {\n        float seconds_elapsed = 0.0f;\n        float world_seconds_elapsed = 0.0f;\n        float game_seconds_elapsed = 0.0f;\n        long game_ticks_elapsed = 0;\n        seconds_elapsed = main_time_update();\n        overlapped_update();\n        c_tag_resources_game_lock lock;\n        // match: 0x1a8ed8: March calls main_time_halted() twice here (ternary, then set(6)); one cached call keeps\n        // the four late TLS address temps aligned so the minimum/maximum/total/tail adds keep the shipped order\n        bool halted = main_time_halted();\n        world_seconds_elapsed = halted ? 0.0f : seconds_elapsed;\n        g_main_gamestate_timing_data->minimum += seconds_elapsed;\n        g_main_gamestate_timing_data->maximum += world_seconds_elapsed;\n        g_main_gamestate_timing_data->flags.set(6, halted);\n        user_interface_update(seconds_elapsed);\n        closed_caption_update();\n        bink_playback_update();\n        if (g_saved_film_playback)\n            saved_film_update_playback_download(g_saved_film_playback);\n        main_update_profile_messages(g_controller_signin_cache);\n        saved_film_update();\n        network_receive();\n        network_update();\n        simulation_update();\n        if (simulation_in_progress())\n        {\n            bool time_advanced = game_time_update(world_seconds_elapsed, &game_seconds_elapsed, &game_ticks_elapsed);\n            g_main_gamestate_timing_data->flags.set(2, !time_advanced);\n            g_main_gamestate_timing_data->total += game_seconds_elapsed;\n            g_main_gamestate_timing_data->last_sample += game_ticks_elapsed;\n            g_main_gamestate_timing_data->flags.set(0,\n                g_main_gamestate_timing_data->last_sample != 0);\n            player_control_update(world_seconds_elapsed, game_seconds_elapsed);\n            game_update_ticks(game_ticks_elapsed, &game_seconds_elapsed);\n            network_send();\n            main_update_effects_and_sound(game_seconds_elapsed);\n            director_update(world_seconds_elapsed);\n            observer_update(world_seconds_elapsed);\n            game_engine_update_scoreboard(world_seconds_elapsed);\n            if (chud_globals)\n            {\n                game_engine_update_waypoint_timers(g_chud_scripting_globals);\n                long user = main_loop_first_active_user();\n                while (user != -1)\n                {\n                    c_chud_manager::x_persistent_user_data[user].update(user, world_seconds_elapsed);\n                    user = players_next_active_user(user);\n                }\n            }\n            rumble_update(world_seconds_elapsed);\n            achievements_update(world_seconds_elapsed);\n            for (long i = 0; i < 4; ++i)\n                first_person_weapons_update_camera_estimate(i);\n            if (main_time_halted()) sound_idle(); else sound_render();\n        }\n        else\n        {\n            if (g_simulation_globals.initialized && simulation_starting_up() && g_simulation_globals.watcher->need_to_generate_updates())\n            {\n                struct simulation_update update;\n                update.flags = 0;\n                s_simulation_update_metadata metadata;\n                simulation_build_game_update(0, &update, &metadata);\n                saved_film_update_recording(&update);\n                g_tracked_object_globals->active = true;\n                simulation_apply_before_game(&update);\n                objects_flush_tracked_accelerations();\n                c_simulation_world::distribute_update(&update, &metadata);\n                simulation_destroy_update(&update);\n            }\n            network_send();\n            rumble_clear_all_now();\n            g_main_gamestate_timing_data->flags.set(5, true);\n            if (main_time_halted()) sound_idle(); else sound_render();\n        }\n    }\n    else\n        g_main_gamestate_timing_data->flags.set(1, true);\n    if (game_time_is_paused())\n        g_main_gamestate_timing_data->flags.set(3, true);\n    if (game_time_initialized() && fabs(game_time_get_speed() - 1.0f) >= main_loop_rate_scale_epsilon)\n        g_main_gamestate_timing_data->flags.set(7, true);\n    if (game_in_progress() && game_is_cooperative() && !game_is_film_playback_active())\n        g_main_gamestate_timing_data->flags.set(10, true);\n    s_game_tick_time_samples *timing = g_main_gamestate_timing_data;\n    float elapsed = timing->maximum;\n    if (!(elapsed < 0.06666667f))\n        timing->flags.set(11, true);\n    else if (simulation_starting_up() && game_is_cooperative() && elapsed > 0.0f && elapsed < 0.025f && !timing->flags.test(8) &&\n        !timing->flags.test(9) && !timing->flags.test(0))\n        timing->flags.clear();\n    timing->flags.set(8, !main_time_is_throttled());\n    main_demand_update();\n    main_exception_handle_crash();\n}\n",
-        "count": 1,
-        "replace": "void main_loop_body()\n{\n    x360_probe[7]++;\n    x360_probe[6] = 1001;\n    input_update();\n    x360_probe[6] = 1002;\n    input_abstraction_update();\n    x360_probe[6] = 1003;\n    global_preferences_update();\n    x360_probe[6] = 1004;\n    async_idle();\n    if (g_global_preferences_close_state.task != -1)\n    {\n        if (g_global_preferences_close_state.done.peek())\n            g_global_preferences_close_state.task = -1;\n    }\n    else if (g_global_preferences_close_state.requested)\n    {\n        s_async_task task;\n        x360_probe[6] = 1005;\n        memset(&task, 0, sizeof(task));\n        g_global_preferences_close_state.task = async_task_add_ex(_async_priority_blocking_generic, &task,\n            _async_category_none, close_file_callback,\n            &g_global_preferences_close_state.done, true);\n        if (g_global_preferences_close_state.task != -1)\n            g_global_preferences_close_state.requested = false;\n    }\n    x360_probe[6] = 1006;\n    cache_files_windows_idle();\n    x360_probe[6] = 1007;\n    cache_files_windows_process_loading_requests();\n    long listener_index = 0;\n    // match: 0x1a8ed8: signed address comparison keeps cmpw at the listener loop back edge.\n    for (s_game_state_proc_entry *entry = g_game_state_procs.entries;\n        (intptr_t)entry < (intptr_t)(g_game_state_procs.entries + NUMBEROF(g_game_state_procs.entries)); ++entry, ++listener_index)\n        if ((1 << (listener_index & 31)) & g_game_state_procs.active[listener_index >> 5])\n            entry->handler->update(entry->buffer);\n    x360_probe[6] = 1008;\n    main_loop_process_global_state_changes();\n    x360_probe[6] = 1009;\n    tag_resource_update(g_geometry_globals.manager);\n    if (!shell_application_is_paused())\n    {\n        float seconds_elapsed = 0.0f;\n        float world_seconds_elapsed = 0.0f;\n        float game_seconds_elapsed = 0.0f;\n        long game_ticks_elapsed = 0;\n        x360_probe[6] = 1010;\n        seconds_elapsed = main_time_update();\n        x360_probe[6] = 1011;\n        overlapped_update();\n        c_tag_resources_game_lock lock;\n        // match: 0x1a8ed8: March calls main_time_halted() twice here (ternary, then set(6)); one cached call keeps\n        // the four late TLS address temps aligned so the minimum/maximum/total/tail adds keep the shipped order\n        bool halted = main_time_halted();\n        world_seconds_elapsed = halted ? 0.0f : seconds_elapsed;\n        g_main_gamestate_timing_data->minimum += seconds_elapsed;\n        g_main_gamestate_timing_data->maximum += world_seconds_elapsed;\n        x360_probe[6] = 1012;\n        g_main_gamestate_timing_data->flags.set(6, halted);\n        x360_probe[6] = 1013;\n        user_interface_update(seconds_elapsed);\n        x360_probe[6] = 1014;\n        closed_caption_update();\n        x360_probe[6] = 1015;\n        bink_playback_update();\n        if (g_saved_film_playback)\n            saved_film_update_playback_download(g_saved_film_playback);\n        x360_probe[6] = 1016;\n        main_update_profile_messages(g_controller_signin_cache);\n        x360_probe[6] = 1017;\n        saved_film_update();\n        x360_probe[6] = 1018;\n        network_receive();\n        x360_probe[6] = 1019;\n        network_update();\n        x360_probe[6] = 1020;\n        simulation_update();\n        if (simulation_in_progress())\n        {\n            bool time_advanced = game_time_update(world_seconds_elapsed, &game_seconds_elapsed, &game_ticks_elapsed);\n            x360_probe[6] = 1021;\n            g_main_gamestate_timing_data->flags.set(2, !time_advanced);\n            g_main_gamestate_timing_data->total += game_seconds_elapsed;\n            g_main_gamestate_timing_data->last_sample += game_ticks_elapsed;\n            g_main_gamestate_timing_data->flags.set(0,\n                g_main_gamestate_timing_data->last_sample != 0);\n            x360_probe[6] = 1022;\n            player_control_update(world_seconds_elapsed, game_seconds_elapsed);\n            x360_probe[6] = 1023;\n            game_update_ticks(game_ticks_elapsed, &game_seconds_elapsed);\n            x360_probe[6] = 1024;\n            network_send();\n            x360_probe[6] = 1025;\n            main_update_effects_and_sound(game_seconds_elapsed);\n            x360_probe[6] = 1026;\n            director_update(world_seconds_elapsed);\n            x360_probe[6] = 1027;\n            observer_update(world_seconds_elapsed);\n            x360_probe[6] = 1028;\n            game_engine_update_scoreboard(world_seconds_elapsed);\n            if (chud_globals)\n            {\n                x360_probe[6] = 1029;\n                game_engine_update_waypoint_timers(g_chud_scripting_globals);\n                long user = main_loop_first_active_user();\n                while (user != -1)\n                {\n                    x360_probe[6] = 1030;\n                    c_chud_manager::x_persistent_user_data[user].update(user, world_seconds_elapsed);\n                    x360_probe[6] = 1031;\n                    user = players_next_active_user(user);\n                }\n            }\n            x360_probe[6] = 1032;\n            rumble_update(world_seconds_elapsed);\n            x360_probe[6] = 1033;\n            achievements_update(world_seconds_elapsed);\n            for (long i = 0; i < 4; ++i)\n                first_person_weapons_update_camera_estimate(i);\n            if (main_time_halted()) sound_idle(); else sound_render();\n        }\n        else\n        {\n            if (g_simulation_globals.initialized && simulation_starting_up() && g_simulation_globals.watcher->need_to_generate_updates())\n            {\n                struct simulation_update update;\n                update.flags = 0;\n                s_simulation_update_metadata metadata;\n                x360_probe[6] = 1034;\n                simulation_build_game_update(0, &update, &metadata);\n                x360_probe[6] = 1035;\n                saved_film_update_recording(&update);\n                g_tracked_object_globals->active = true;\n                x360_probe[6] = 1036;\n                simulation_apply_before_game(&update);\n                x360_probe[6] = 1037;\n                objects_flush_tracked_accelerations();\n                x360_probe[6] = 1038;\n                c_simulation_world::distribute_update(&update, &metadata);\n                x360_probe[6] = 1039;\n                simulation_destroy_update(&update);\n            }\n            x360_probe[6] = 1040;\n            network_send();\n            x360_probe[6] = 1041;\n            rumble_clear_all_now();\n            x360_probe[6] = 1042;\n            g_main_gamestate_timing_data->flags.set(5, true);\n            if (main_time_halted()) sound_idle(); else sound_render();\n        }\n    }\n    else\n        g_main_gamestate_timing_data->flags.set(1, true);\n    if (game_time_is_paused())\n        g_main_gamestate_timing_data->flags.set(3, true);\n    if (game_time_initialized() && fabs(game_time_get_speed() - 1.0f) >= main_loop_rate_scale_epsilon)\n        g_main_gamestate_timing_data->flags.set(7, true);\n    if (game_in_progress() && game_is_cooperative() && !game_is_film_playback_active())\n        g_main_gamestate_timing_data->flags.set(10, true);\n    s_game_tick_time_samples *timing = g_main_gamestate_timing_data;\n    float elapsed = timing->maximum;\n    if (!(elapsed < 0.06666667f))\n        timing->flags.set(11, true);\n    else if (simulation_starting_up() && game_is_cooperative() && elapsed > 0.0f && elapsed < 0.025f && !timing->flags.test(8) &&\n        !timing->flags.test(9) && !timing->flags.test(0))\n        timing->flags.clear();\n    x360_probe[6] = 1043;\n    timing->flags.set(8, !main_time_is_throttled());\n    x360_probe[6] = 1044;\n    main_demand_update();\n    x360_probe[6] = 1045;\n    main_exception_handle_crash();\n}\n"
       },
       {
         "find": "    main_update_startup_menu_launch();\n    game_state_process_pending_changes();\n    if ((unsigned char)main_has_pending_state_changes() == 0)\n        return;\n\n    unsigned long lock = (int)::_internal_halt_render_thread_and_lock_resources((char const *)\"..\\\\main\\\\main.cpp\", 758);\n",
@@ -509,7 +519,7 @@
   },
   {
     "unit": "tu/graphicslibxbox/screen_postprocess_xenon.cpp",
-    "why": "Switch: HALO3_NO_MOTION_BLUR=1 in halo3_x360.ini turns motion blur off (to tell its artifacts from others; docs/DEBUG-LOOP.md).",
+    "why": "Switch: HALO3_NO_MOTION_BLUR=1 in halo3_x360.ini turns motion blur off (to tell its artifacts from others; docs/DEBUG-LOOP.md). Plain `#if defined(__clang__)` guards from upstream 3363fe1 that choose declarations or data, not syntax: the console takes the portable branch (the generic entity definitions' overrides, the live viewport rectangle instead of a retail-layout global, shifts guarded against counts of 32 and more).",
     "edits": [
       {
         "find": "// @address 0x182a38 ?postprocess_player_view@c_screen_postprocess@@SAXPAVc_player_view@@@Z\n",
@@ -520,6 +530,11 @@
         "find": "        sqrtf(magnitude_squared3d(&delta)) > 5.0f)\n        {\n            motion_blur = false;\n        }\n",
         "count": 1,
         "replace": "        sqrtf(magnitude_squared3d(&delta)) > 5.0f)\n        {\n            motion_blur = false;\n        }\n        const char *no_motion_blur = x360_config(\"HALO3_NO_MOTION_BLUR\");\n        if (no_motion_blur && no_motion_blur[0] == '1')\n            motion_blur = false;\n"
+      },
+      {
+        "find": "#if defined(__clang__)\n#include \"rasterizer/rasterizer_viewport_state.h\"\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing declarations or data; docs/PORTABLE.md)\n#include \"rasterizer/rasterizer_viewport_state.h\"\n"
       }
     ]
   },
@@ -671,17 +686,6 @@
         "find": "        if (player->unit_index != NONE && !game_is_predicted()) {\n            long game_time = game_time_globals->time;\n",
         "count": 1,
         "replace": "        if (player->unit_index != NONE) {\n            x360_stuck_object(player_index, 0, player->unit_index, game_time_globals->time);\n            x360_stuck_object(player_index, 1, object_get(player->unit_index)->parent_object_index, game_time_globals->time);\n        }\n        if (player->unit_index != NONE && !game_is_predicted()) {\n            long game_time = game_time_globals->time;\n"
-      }
-    ]
-  },
-  {
-    "unit": "tu/graphicslibxbox/rasterizer_main.cpp",
-    "why": "Diagnostics (console memory: the renderer's start-up takes 23 MB): free physical memory after each step of c_rasterizer::shell_initialize (checkpoints 1030-1035).",
-    "edits": [
-      {
-        "find": "void c_rasterizer::shell_initialize(bool, bool)\n{\n    if (!g_rasterizer_main_initialized) {\n        if (c_rasterizer::initialize_device(false, false)) {\n            if (c_rasterizer::get_device()) {\n                rasterizer_main_initialize_gpu_buffers();\n                c_rasterizer::initialize_after_device_creation_or_reset();\n                rasterizer_main_initialize_memory();\n                rasterizer_main_lens_flares_reset();\n                g_lens_flare_globals.frame = 0;\n            }\n            g_rasterizer_main_initialized = true;\n        }\n        rasterizer_main_initialize_profile_storage();\n    }\n}\n",
-        "count": 1,
-        "replace": "extern \"C\" void x360_memory_checkpoint(unsigned system_index);\nvoid c_rasterizer::shell_initialize(bool, bool)\n{\n    if (!g_rasterizer_main_initialized) {\n        x360_memory_checkpoint(1030);\n        if (c_rasterizer::initialize_device(false, false)) {\n            x360_memory_checkpoint(1031);\n            if (c_rasterizer::get_device()) {\n                rasterizer_main_initialize_gpu_buffers();\n                x360_memory_checkpoint(1032);\n                c_rasterizer::initialize_after_device_creation_or_reset();\n                x360_memory_checkpoint(1033);\n                rasterizer_main_initialize_memory();\n                x360_memory_checkpoint(1034);\n                rasterizer_main_lens_flares_reset();\n                g_lens_flare_globals.frame = 0;\n            }\n            g_rasterizer_main_initialized = true;\n        }\n        rasterizer_main_initialize_profile_storage();\n        x360_memory_checkpoint(1035);\n    }\n}\n"
       }
     ]
   },
@@ -1097,6 +1101,181 @@
         "find": "        packet->read_raw_data(\"boundary\", &action->properties.boundary_width, 128);\n",
         "count": 1,
         "replace": "        packet->read_raw_data(\"boundary\", &action->properties.boundary_width, 128);\n        x360_swap_wire(&action->properties.boundary_width, 4, 4);\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/graphicslibxbox/render_method_submit.cpp",
+    "why": "C++11 constexpr functions and constants (upstream 3363fe1); the XDK compiler is C++03: plain const (the same values, computed at start-up instead of compile time). C++11 syntax from upstream 3363fe1 (brace initialization, a default member initializer) written for C++03. Range-based for loops over binding ranges: pointer loops (C++03).",
+    "edits": [
+      {
+        "find": "constexpr unsigned int k_binding_plan_count = 128;",
+        "count": 1,
+        "replace": "const unsigned int k_binding_plan_count = 128;"
+      },
+      {
+        "find": "constexpr unsigned int k_shader_plan_count = 256;",
+        "count": 1,
+        "replace": "const unsigned int k_shader_plan_count = 256;"
+      },
+      {
+        "find": "        plan.ranges[range] = { output, output + count };\n",
+        "count": 1,
+        "replace": "        plan.ranges[range].first = output;\n        plan.ranges[range].last = output + count;\n"
+      },
+      {
+        "find": "                g_submitted_shader_state = { tag.definition, template_index, tag.salt, transfer_type, g_binding_plan_epoch.generation };\n",
+        "count": 1,
+        "replace": "                g_submitted_shader_state.shader_template = tag.definition;\n                g_submitted_shader_state.template_index = template_index;\n                g_submitted_shader_state.template_salt = tag.salt;\n                g_submitted_shader_state.transfer_type = transfer_type;\n                g_submitted_shader_state.generation = g_binding_plan_epoch.generation;\n"
+      },
+      {
+        "find": "    plan = { render_method, shader_template, postprocess, render_method->options.address, generation,\n        render_method->definition.index, template_index, vertex_type, transfer_type, entry_point, salt,\n        pixel_only, vertex_shader, pixel_shader };\n",
+        "count": 1,
+        "replace": "    plan.render_method = render_method;\n    plan.shader_template = shader_template;\n    plan.postprocess = postprocess;\n    plan.options = render_method->options.address;\n    plan.generation = generation;\n    plan.definition_index = render_method->definition.index;\n    plan.template_index = template_index;\n    plan.vertex_type = vertex_type;\n    plan.transfer_type = transfer_type;\n    plan.entry_point = entry_point;\n    plan.template_salt = salt;\n    plan.pixel_only = pixel_only;\n    plan.vertex_shader = vertex_shader;\n    plan.pixel_shader = pixel_shader;\n"
+      },
+      {
+        "regex": "for \\(const auto &(\\w+) : (plan\\.ranges\\[\\w+\\])\\)",
+        "count": 21,
+        "replace": "for (const s_binding_route *x360_\\1_it = (\\2).first, *x360_\\1_end = (\\2).last; x360_\\1_it != x360_\\1_end; ++x360_\\1_it) for (const s_binding_route *x360_\\1_once = x360_\\1_it; x360_\\1_once; x360_\\1_once = 0) for (const s_binding_route &\\1 = *x360_\\1_once; x360_\\1_once; x360_\\1_once = 0)"
+      }
+    ]
+  },
+  {
+    "unit": "tu/graphicslibxbox/rasterizer_geometry.cpp",
+    "why": "C++11 constexpr functions and constants (upstream 3363fe1); the XDK compiler is C++03: plain const (the same values, computed at start-up instead of compile time).",
+    "edits": [
+      {
+        "find": "static constexpr s_rasterizer_geometry_stream_binding rasterizer_geometry_stream_binding(UINT slot)\n",
+        "count": 1,
+        "replace": "static s_rasterizer_geometry_stream_binding rasterizer_geometry_stream_binding(UINT slot)\n"
+      },
+      {
+        "find": "    return {slot, D3DTAG_MASKENCODE(bit, bit)};\n",
+        "count": 1,
+        "replace": "    s_rasterizer_geometry_stream_binding binding;\n    binding.slot = slot;\n    binding.pending_mask = D3DTAG_MASKENCODE(bit, bit);\n    return binding;\n"
+      },
+      {
+        "find": "static constexpr s_rasterizer_geometry_stream_binding k_vertex_stream_from_declaration[] =\n",
+        "count": 1,
+        "replace": "static const s_rasterizer_geometry_stream_binding k_vertex_stream_from_declaration[] =\n"
+      }
+    ]
+  },
+  {
+    "unit": "include/simulation/game_interface/simulation_game_generics.h",
+    "why": "Plain `#if defined(__clang__)` guards from upstream 3363fe1 that choose declarations or data, not syntax: the console takes the portable branch (the generic entity definitions' overrides, the live viewport rectangle instead of a retail-layout global, shifts guarded against counts of 32 and more).",
+    "edits": [
+      {
+        "find": "#if defined(__clang__)\npublic:\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing declarations or data; docs/PORTABLE.md)\npublic:\n"
+      },
+      {
+        "find": "#if defined(__clang__)\n// PC: the garbage definition is the generic one with its own type, name and create_object: retail vtable 0x82049100 is\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing declarations or data; docs/PORTABLE.md)\n// PC: the garbage definition is the generic one with its own type, name and create_object: retail vtable 0x82049100 is\n"
+      },
+      {
+        "find": "#if defined(__clang__)\n    virtual e_simulation_entity_type entity_type();\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing declarations or data; docs/PORTABLE.md)\n    virtual e_simulation_entity_type entity_type();\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/graphicslibxbox/render_lightmap_shadows.cpp",
+    "why": "Plain `#if defined(__clang__)` guards from upstream 3363fe1 that choose declarations or data, not syntax: the console takes the portable branch (the generic entity definitions' overrides, the live viewport rectangle instead of a retail-layout global, shifts guarded against counts of 32 and more).",
+    "edits": [
+      {
+        "find": "#if defined(__clang__)\n#include \"rasterizer/rasterizer_viewport_state.h\"\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing declarations or data; docs/PORTABLE.md)\n#include \"rasterizer/rasterizer_viewport_state.h\"\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/blamlibxbox/sound_definitions.cpp",
+    "why": "Plain `#if defined(__clang__)` guards from upstream 3363fe1 that choose declarations or data, not syntax: the console takes the portable branch (the generic entity definitions' overrides, the live viewport rectangle instead of a retail-layout global, shifts guarded against counts of 32 and more).",
+    "edits": [
+      {
+        "find": "#if defined(__clang__)\n#define SOUND_PERMUTATION_BIT(n) ((unsigned long)(n) < 32 ? 1UL << (n) : 0UL)\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing declarations or data; docs/PORTABLE.md)\n#define SOUND_PERMUTATION_BIT(n) ((unsigned long)(n) < 32 ? 1UL << (n) : 0UL)\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/blamlibxbox/game_sound_deterministic.cpp",
+    "why": "Plain `#if defined(__clang__)` guards from upstream 3363fe1 that choose declarations or data, not syntax: the console takes the portable branch (the generic entity definitions' overrides, the live viewport rectangle instead of a retail-layout global, shifts guarded against counts of 32 and more).",
+    "edits": [
+      {
+        "find": "#if defined(__clang__)\n#define GAME_SOUND_PERMUTATION_BIT(n) ((unsigned long)(n) < 32 ? (int)(1UL << (n)) : 0)\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing declarations or data; docs/PORTABLE.md)\n#define GAME_SOUND_PERMUTATION_BIT(n) ((unsigned long)(n) < 32 ? (int)(1UL << (n)) : 0)\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/graphicslibxbox/rasterizer_text.cpp",
+    "why": "C++11 syntax from upstream 3363fe1 (brace initialization, a default member initializer) written for C++03.",
+    "edits": [
+      {
+        "find": "            entry.bounds = {};\n",
+        "count": 1,
+        "replace": "            memset(&entry.bounds, 0, sizeof(entry.bounds));\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/graphicslibxbox/particle_block.cpp",
+    "why": "The console branch (this unit keeps its console branches: console-branches.txt) names g_particle_render_model_vertex_shader by its retail address 0x827be900 (upstream 3363fe1); the global itself instead, or the link copies the whole retail .data to resolve that one address (690 KB, about 240 stubs for the retail functions it points to). The same for k_particle_default_gpu_variant, the shader of every particle without a model: its retail contents (gen's fill) name g_particle_render_vertex_shader by its retail address 0x827be8a8, which without the retail .data copy is other data; the render thread then searched a garbage constant table forever (a frozen picture). And g_gpu_particle_default_constants: the console branch names retail .rdata 0x820249f4, which the link gives zeroed storage; the portable branch has its values ({NaN, 0, 0, NaN}).",
+    "edits": [
+      {
+        "find": "    (s_gpu_global_vertex_shader<c_particle_emitter_gpu::s_render_vertex_shader_constant_list> *)0x827be900,\n",
+        "count": 1,
+        "replace": "    (s_gpu_global_vertex_shader<c_particle_emitter_gpu::s_render_vertex_shader_constant_list> *)&g_particle_render_model_vertex_shader,\n"
+      },
+      {
+        "find": "// @address 0x4b884 k_particle_default_gpu_variant\n#if !defined(_XBOX) || defined(__clang__)\n",
+        "count": 1,
+        "replace": "// @address 0x4b884 k_particle_default_gpu_variant\n#if 1 // x360: the portable definition (its shader is this build's own global, not retail's 0x827be8a8)\n"
+      },
+      {
+        "find": "#if !defined(_XBOX) || defined(__clang__)\n    &g_particle_render_vertex_shader,\n",
+        "count": 1,
+        "replace": "#if 1 // x360: the portable definition (its shader is this build's own global, not retail's 0x827be8a8)\n    &g_particle_render_vertex_shader,\n"
+      },
+      {
+        "find": "// @address 0x7bf860 g_gpu_particle_default_constants\n#if defined(_XBOX) && !defined(__clang__)\n",
+        "count": 1,
+        "replace": "// @address 0x7bf860 g_gpu_particle_default_constants\n#if 0 // x360: the portable values (retail's 0x820249f4 is not in this image)\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/simulation_entity_database.cpp",
+    "why": "Cross-play diagnostic: logs each entity creation the host writes (type, sizes, the first 48 bytes of its creation data), to find the one a PC client crashed creating from a console host.",
+    "edits": [
+      {
+        "find": "  packet->write_integer(\"entity-type\", entity->entity_type, 5);\n  entity_definition->entity_creation_encode(",
+        "count": 1,
+        "replace": "  {   // x360 cross-play diagnostic: each entity creation the host sends (PC clients crashed creating one)\n    const unsigned char *c = (const unsigned char *)entity->creation_data;\n    char hex[2 * 48 + 1];\n    long n = entity->creation_data_size < 48 ? entity->creation_data_size : 48;\n    for (long i = 0; i < n; i++) { static const char k[] = \"0123456789abcdef\"; hex[2 * i] = k[c[i] >> 4]; hex[2 * i + 1] = k[c[i] & 15]; }\n    hex[2 * n] = 0;\n    x360_net_logf(\"entity create: index %08lx type %ld creation %ld bytes state %ld bytes mask %08lx: %s\", entity_index,\n        (long)entity->entity_type, (long)entity->creation_data_size, (long)entity->state_data_size, update_mask, hex);\n  }\n  packet->write_integer(\"entity-type\", entity->entity_type, 5);\n  entity_definition->entity_creation_encode("
+      },
+      {
+        "find": "bool c_simulation_entity_database::entity_write_update(\n",
+        "count": 1,
+        "replace": "extern \"C\" void x360_net_logf(const char *format, ...); // x360: src/x360_host.cpp\nbool c_simulation_entity_database::entity_write_update(\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/simulation_game_projectiles.cpp",
+    "why": "c_simulation_vehicle_entity_definition::create_object reserves 0x180 bytes for an object_placement_data (0x184) that object_placement_data_new memsets whole: 4 bytes past the local are zeroed. On the PC build that is the caller's saved rbx, and every client crashes creating a host's vehicle (Sandtrap, 2026-11-30); the console build reserves the full size.",
+    "edits": [
+      {
+        "find": "    char pad15c[0x180 - 0x15c];\n};\n  // match: 0x4353b8: the 0x180-byte placement prefix is reserved on the stack.\n",
+        "count": 1,
+        "replace": "    char pad15c[0x184 - 0x15c]; // x360: the whole object_placement_data (0x184), which object_placement_data_new clears\n};\n  // match: 0x4353b8: the 0x180-byte placement prefix is reserved on the stack.\n"
       }
     ]
   }

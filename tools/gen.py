@@ -202,8 +202,10 @@ for path in sorted(glob.glob(os.path.join(REPO, "port/probe/fill/*.spec"))):
             add_name(rva, f[1])
 
 alias_path = os.path.join(REPO, "port/probe/fill/aliases.ld")
-for m in re.finditer(r'"([^"]+)"\s*=\s*"([^"]+)"\s*;', open(alias_path, encoding="latin-1").read()):
-    aliases[m.group(1).replace("!", "@")] = m.group(2).replace("!", "@")
+# upstream 3363fe1 ("zero-retailfill build") removed port/probe/fill: the source defines that data itself now
+if os.path.exists(alias_path):
+    for m in re.finditer(r'"([^"]+)"\s*=\s*"([^"]+)"\s*;', open(alias_path, encoding="latin-1").read()):
+        aliases[m.group(1).replace("!", "@")] = m.group(2).replace("!", "@")
 # The units' own symbol aliases: the PC build gives C-callable names to C++ class members with assembler `.set`
 # directives (clang only; e.g. g_rasterizer_device = c_rasterizer::g_device). The same pairs, as alternate names.
 SET_ALIAS = re.compile(r'"\.set "\s*_CRT_STRINGIZE\(__USER_LABEL_PREFIX__\)\s*"(\w+),\s*"')
