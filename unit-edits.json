@@ -522,5 +522,21 @@
         "replace": "            const char *x360_no_sound = x360_config(\"HALO3_NO_SOUND\");\n            if (sound_playback_controllers_initialize() &&\n"
       }
     ]
+  },
+  {
+    "unit": "tu/blamlibxbox/players.cpp",
+    "why": "Diagnostics (the owner's physics freeze: movement stops until a respawn): every tick, each player's unit, and the vehicle it rides, go to x360_stuck_sample (src/x360_host.cpp), which logs the physics state when the stick is pushed and the unit does not move.",
+    "edits": [
+      {
+        "find": "void players_update_after_game(const struct simulation_update *)\n{\n",
+        "count": 1,
+        "replace": "extern \"C\" void x360_stuck_sample(long player_index, long role, long object_index, const float *position, const float *velocity,\n    unsigned long flags, long parent, long havok, long last_motion, unsigned long physics_flags, unsigned rest, long game_time);\nstatic __forceinline void x360_stuck_object(long player_index, long role, long object_index, long game_time)\n{\n    object_datum *o = object_index != NONE ? object_get(object_index) : 0;\n    if (o)\n        x360_stuck_sample(player_index, role, object_index, &o->position.x, &o->linear_velocity.i, o->flags, o->parent_object_index,\n                          o->havok_component_index, o->last_motion_time, o->physics_flags,\n                          (unsigned)o->high_frequency_rest_ticks << 8 | o->low_frequency_rest_ticks, game_time);\n}\nvoid players_update_after_game(const struct simulation_update *)\n{\n"
+      },
+      {
+        "find": "        if (player->unit_index != NONE && !game_is_predicted()) {\n            long game_time = game_time_globals->time;\n",
+        "count": 1,
+        "replace": "        if (player->unit_index != NONE) {\n            x360_stuck_object(player_index, 0, player->unit_index, game_time_globals->time);\n            x360_stuck_object(player_index, 1, object_get(player->unit_index)->parent_object_index, game_time_globals->time);\n        }\n        if (player->unit_index != NONE && !game_is_predicted()) {\n            long game_time = game_time_globals->time;\n"
+      }
+    ]
   }
 ]

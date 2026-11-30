@@ -418,6 +418,57 @@ static int g_x360_main_stack_sampler_started = x360_start_main_stack_sampler();
 // Free physical memory before main (checkpoint 1000): the image and the C runtime are in, nothing of the game yet.
 static int g_x360_memory_at_start = (x360_memory_checkpoint(1000), 0);
 
+// ---- stuck detector: the owner's physics freeze (movement stops until a respawn) --------------------------------
+// players.cpp calls this every tick for each player's unit (role 0) and the vehicle it rides (role 1), with the
+// object's fields. When the stick is pushed (or the right trigger, for a vehicle) and the unit has moved less than 2 cm
+// for 45 ticks (1.5 s), its physics state goes to the debug output ("x360: STUCK"), again every 5 s while it lasts,
+// and "x360: unstuck" when it moves again.
+namespace {
+struct s_stuck_track { float position[3]; int still_ticks; bool stuck; long since; };
+s_stuck_track g_stuck[4][2];
+}
+
+extern "C" void x360_stuck_sample(long player, long role, long object_index, const float *position, const float *velocity,
+                                  unsigned long flags, long parent, long havok, long last_motion, unsigned long physics_flags,
+                                  unsigned rest, long game_time)
+{
+    if (player < 0 || player > 3 || role < 0 || role > 1)
+        return;
+    s_stuck_track &t = g_stuck[player][role];
+    XINPUT_STATE pad;
+    memset(&pad, 0, sizeof(pad));
+    bool pushing = XInputGetState((DWORD)player, &pad) == ERROR_SUCCESS &&
+                   (pad.Gamepad.sThumbLX > 16000 || pad.Gamepad.sThumbLX < -16000 || pad.Gamepad.sThumbLY > 16000 ||
+                    pad.Gamepad.sThumbLY < -16000 || pad.Gamepad.bRightTrigger > 128);
+    float dx = position[0] - t.position[0], dy = position[1] - t.position[1], dz = position[2] - t.position[2];
+    const char *what = 0;
+    if (dx * dx + dy * dy + dz * dz > 0.02f * 0.02f) {
+        memcpy(t.position, position, sizeof(t.position));
+        t.still_ticks = 0;
+        if (t.stuck) {
+            what = "unstuck";
+            t.stuck = false;
+        }
+    } else if (!pushing) {
+        t.still_ticks = 0;
+    } else if (++t.still_ticks == 45) {
+        t.stuck = true;
+        t.since = game_time;
+        what = "STUCK";
+    } else if (t.stuck && t.still_ticks % 150 == 0) {
+        what = "STUCK";
+    }
+    if (!what)
+        return;
+    char text[400];
+    sprintf_s(text, sizeof(text),
+              "x360: %s player %ld %s %08lx tick %ld (since %ld): pos %.2f %.2f %.2f vel %.3f %.3f %.3f flags %08lx parent %08lx "
+              "havok %08lx last_motion %ld physics_flags %08lx rest %04x%c",
+              what, player, role ? "vehicle" : "unit", object_index, game_time, t.since, position[0], position[1], position[2],
+              velocity[0], velocity[1], velocity[2], flags, parent, havok, last_motion, physics_flags, rest, 10);
+    host_log(text);
+}
+
 // ---- crash handling: log the fault, then go back to the dashboard (Aurora) ----------------------------------------
 // upstream's main() catches what reaches it and spins forever (main_halt_and_spin_forever), which on the console means
 // a power cycle. Here the fault is logged to the debug output (XBDM delivers it to the PC: tools/loadwatch.py) with a
