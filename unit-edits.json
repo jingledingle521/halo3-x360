@@ -973,5 +973,131 @@
         "replace": "    {\n        unsigned __int64 wire = X360_WIRE64(message->parameter_flags);\n        packet->write_raw_data(\"change-request-parameters\", &wire, 64);\n    }\n"
       }
     ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/simulation_game_units.cpp",
+    "why": "Cross-play: simulation fields written as raw memory carry numbers (string ids of model variants, counts, a surface group index, positions, boundary sizes); the console writes and reads them in the PC's little-endian order (the PC build crashed at game start on a console host's entity creation data, 2026-11-29).",
+    "edits": [
+      {
+        "find": "#include \"simulation/game_interface/simulation_game_units_melee_types.h\"\n",
+        "count": 1,
+        "replace": "#if defined(_XBOX) && !defined(__clang__)\nstatic __forceinline void x360_swap_wire(void *data, int size, int count)\n{   // x360 cross-play: a raw simulation field between host order and the PC's little-endian wire order\n    unsigned char *p = (unsigned char *)data;\n    for (int i = 0; i < count; i++, p += size)\n        for (int a = 0, b = size - 1; a < b; a++, b--) { unsigned char t = p[a]; p[a] = p[b]; p[b] = t; }\n}\n#else\nstatic __forceinline void x360_swap_wire(void *, int, int) {}\n#endif\n#include \"simulation/game_interface/simulation_game_units_melee_types.h\"\n"
+      },
+      {
+        "find": "    packet->write_raw_data(\"variant-name\", &data->model_variant, 32);\n",
+        "count": 1,
+        "replace": "    {\n        long x360_wire[1];\n        memcpy(x360_wire, &data->model_variant, sizeof(x360_wire));\n        x360_swap_wire(x360_wire, 4, 1);\n        packet->write_raw_data(\"variant-name\", x360_wire, 32);\n    }\n"
+      },
+      {
+        "find": "    } while (bytes != 0);\n    if (packet->read_bool(\"team-valid\"))\n",
+        "count": 1,
+        "replace": "    } while (bytes != 0);\n    x360_swap_wire(&data->model_variant, 4, 1);\n    if (packet->read_bool(\"team-valid\"))\n"
+      },
+      {
+        "find": "        packet->write_raw_data(\"count\", &event_data->count, 16);\n",
+        "count": 1,
+        "replace": "        {\n            short x360_wire[1];\n            memcpy(x360_wire, &event_data->count, sizeof(x360_wire));\n            x360_swap_wire(x360_wire, 2, 1);\n            packet->write_raw_data(\"count\", x360_wire, 16);\n        }\n"
+      },
+      {
+        "find": "        simulation_unit_read_raw_data(packet, \"count\", &event_data->count, 16);\n",
+        "count": 1,
+        "replace": "        simulation_unit_read_raw_data(packet, \"count\", &event_data->count, 16);\n        x360_swap_wire(&event_data->count, 2, 1);\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/simulation_game_vehicles.cpp",
+    "why": "Cross-play: simulation fields written as raw memory carry numbers (string ids of model variants, counts, a surface group index, positions, boundary sizes); the console writes and reads them in the PC's little-endian order (the PC build crashed at game start on a console host's entity creation data, 2026-11-29).",
+    "edits": [
+      {
+        "find": "void c_simulation_object_entity_definition::object_entity_variant_creation_encode(long creation_data_size, const void *creation_data,\n",
+        "count": 1,
+        "replace": "#if defined(_XBOX) && !defined(__clang__)\nstatic __forceinline void x360_swap_wire(void *data, int size, int count)\n{   // x360 cross-play: a raw simulation field between host order and the PC's little-endian wire order\n    unsigned char *p = (unsigned char *)data;\n    for (int i = 0; i < count; i++, p += size)\n        for (int a = 0, b = size - 1; a < b; a++, b--) { unsigned char t = p[a]; p[a] = p[b]; p[b] = t; }\n}\n#else\nstatic __forceinline void x360_swap_wire(void *, int, int) {}\n#endif\nvoid c_simulation_object_entity_definition::object_entity_variant_creation_encode(long creation_data_size, const void *creation_data,\n"
+      },
+      {
+        "find": " packet->write_raw_data(\"variant-name\", vehicle_creation->variant_name, 32);\n",
+        "count": 1,
+        "replace": "    {\n        long x360_wire[1];\n        memcpy(x360_wire, vehicle_creation->variant_name, sizeof(x360_wire));\n        x360_swap_wire(x360_wire, 4, 1);\n        packet->write_raw_data(\"variant-name\", x360_wire, 32);\n    }\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/simulation_game_generics.cpp",
+    "why": "Cross-play: simulation fields written as raw memory carry numbers (string ids of model variants, counts, a surface group index, positions, boundary sizes); the console writes and reads them in the PC's little-endian order (the PC build crashed at game start on a console host's entity creation data, 2026-11-29).",
+    "edits": [
+      {
+        "find": "__forceinline void c_simulation_object_entity_definition::object_entity_variant_build_creation_data(\n",
+        "count": 1,
+        "replace": "#if defined(_XBOX) && !defined(__clang__)\nstatic __forceinline void x360_swap_wire(void *data, int size, int count)\n{   // x360 cross-play: a raw simulation field between host order and the PC's little-endian wire order\n    unsigned char *p = (unsigned char *)data;\n    for (int i = 0; i < count; i++, p += size)\n        for (int a = 0, b = size - 1; a < b; a++, b--) { unsigned char t = p[a]; p[a] = p[b]; p[b] = t; }\n}\n#else\nstatic __forceinline void x360_swap_wire(void *, int, int) {}\n#endif\n__forceinline void c_simulation_object_entity_definition::object_entity_variant_build_creation_data(\n"
+      },
+      {
+        "find": "    simulation_generic_read_raw_data(packet, \"variant-name\", &generic_creation->variant_name, 32);\n",
+        "count": 1,
+        "replace": "    simulation_generic_read_raw_data(packet, \"variant-name\", &generic_creation->variant_name, 32);\n    x360_swap_wire(&generic_creation->variant_name, 4, 1);\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/simulation_game_damage.cpp",
+    "why": "Cross-play: simulation fields written as raw memory carry numbers (string ids of model variants, counts, a surface group index, positions, boundary sizes); the console writes and reads them in the PC's little-endian order (the PC build crashed at game start on a console host's entity creation data, 2026-11-29).",
+    "edits": [
+      {
+        "find": "static __forceinline void damage_read_raw_data(c_bitstream *packet, const char *name, void *buffer, long size_in_bits)\n",
+        "count": 1,
+        "replace": "#if defined(_XBOX) && !defined(__clang__)\nstatic __forceinline void x360_swap_wire(void *data, int size, int count)\n{   // x360 cross-play: a raw simulation field between host order and the PC's little-endian wire order\n    unsigned char *p = (unsigned char *)data;\n    for (int i = 0; i < count; i++, p += size)\n        for (int a = 0, b = size - 1; a < b; a++, b--) { unsigned char t = p[a]; p[a] = p[b]; p[b] = t; }\n}\n#else\nstatic __forceinline void x360_swap_wire(void *, int, int) {}\n#endif\nstatic __forceinline void damage_read_raw_data(c_bitstream *packet, const char *name, void *buffer, long size_in_bits)\n"
+      },
+      {
+        "find": "    bitstream->write_raw_data(\"group_index\", &group_creation->group_index, 16);\n",
+        "count": 1,
+        "replace": "    {\n        unsigned short x360_wire[1];\n        memcpy(x360_wire, &group_creation->group_index, sizeof(x360_wire));\n        x360_swap_wire(x360_wire, 2, 1);\n        bitstream->write_raw_data(\"group_index\", x360_wire, 16);\n    }\n"
+      },
+      {
+        "find": "    damage_read_raw_data(packet, \"group_index\", &group_creation->group_index, 16);\n",
+        "count": 1,
+        "replace": "    damage_read_raw_data(packet, \"group_index\", &group_creation->group_index, 16);\n    x360_swap_wire(&group_creation->group_index, 2, 1);\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/simulation_game_engine_player.cpp",
+    "why": "Cross-play: simulation fields written as raw memory carry numbers (string ids of model variants, counts, a surface group index, positions, boundary sizes); the console writes and reads them in the PC's little-endian order (the PC build crashed at game start on a console host's entity creation data, 2026-11-29).",
+    "edits": [
+      {
+        "find": "#include \"simulation/simulation_queue_event_types.h\"\n",
+        "count": 1,
+        "replace": "#if defined(_XBOX) && !defined(__clang__)\nstatic __forceinline void x360_swap_wire(void *data, int size, int count)\n{   // x360 cross-play: a raw simulation field between host order and the PC's little-endian wire order\n    unsigned char *p = (unsigned char *)data;\n    for (int i = 0; i < count; i++, p += size)\n        for (int a = 0, b = size - 1; a < b; a++, b--) { unsigned char t = p[a]; p[a] = p[b]; p[b] = t; }\n}\n#else\nstatic __forceinline void x360_swap_wire(void *, int, int) {}\n#endif\n#include \"simulation/simulation_queue_event_types.h\"\n"
+      },
+      {
+        "find": "            packet->write_raw_data(\"dead-location\", &data->dead_location, 96);\n",
+        "count": 1,
+        "replace": "            {\n                float x360_wire[3];\n                memcpy(x360_wire, &data->dead_location, sizeof(x360_wire));\n                x360_swap_wire(x360_wire, 4, 3);\n                packet->write_raw_data(\"dead-location\", x360_wire, 96);\n            }\n"
+      },
+      {
+        "find": "        packet->read_raw_data(\"dead-location\", &data->dead_location, 96);\n",
+        "count": 1,
+        "replace": "        packet->read_raw_data(\"dead-location\", &data->dead_location, 96);\n        x360_swap_wire(&data->dead_location, 4, 3);\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/simulation_queue_global_events.cpp",
+    "why": "Cross-play: simulation fields written as raw memory carry numbers (string ids of model variants, counts, a surface group index, positions, boundary sizes); the console writes and reads them in the PC's little-endian order (the PC build crashed at game start on a console host's entity creation data, 2026-11-29).",
+    "edits": [
+      {
+        "find": "#include \"simulation/simulation_queue_global_events_services.h\"\n",
+        "count": 1,
+        "replace": "#if defined(_XBOX) && !defined(__clang__)\nstatic __forceinline void x360_swap_wire(void *data, int size, int count)\n{   // x360 cross-play: a raw simulation field between host order and the PC's little-endian wire order\n    unsigned char *p = (unsigned char *)data;\n    for (int i = 0; i < count; i++, p += size)\n        for (int a = 0, b = size - 1; a < b; a++, b--) { unsigned char t = p[a]; p[a] = p[b]; p[b] = t; }\n}\n#else\nstatic __forceinline void x360_swap_wire(void *, int, int) {}\n#endif\n#include \"simulation/simulation_queue_global_events_services.h\"\n"
+      },
+      {
+        "find": "            packet.write_raw_data(\"boundary\", &action->properties.boundary_width, 128);\n",
+        "count": 1,
+        "replace": "            {\n                float x360_wire[4];\n                memcpy(x360_wire, &action->properties.boundary_width, sizeof(x360_wire));\n                x360_swap_wire(x360_wire, 4, 4);\n                packet.write_raw_data(\"boundary\", x360_wire, 128);\n            }\n"
+      },
+      {
+        "find": "        packet->read_raw_data(\"boundary\", &action->properties.boundary_width, 128);\n",
+        "count": 1,
+        "replace": "        packet->read_raw_data(\"boundary\", &action->properties.boundary_width, 128);\n        x360_swap_wire(&action->properties.boundary_width, 4, 4);\n"
+      }
+    ]
   }
 ]
