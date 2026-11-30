@@ -38,6 +38,12 @@ include/networking/simulation/simulation_event_definition.h|unsigned long refere
 include/phys/phys_chain_schema_types.h|unsigned short : 16;
 include/phys/phys_island.h|bool m_split_check_requested : 2;
 include/phys/phys_island.h|bool m_in_active_islands : 2;
+# The third view of m_active_flags must name the same bits as the second: split_island (hkWorldOperationUtil.cpp)
+# reads m_in_active_islands_bits, and on the console the portable order made that the two spare bits (always 0), so
+# every island split went to the inactive list with wrong flags: bodies stopped simulating ("cement blocks", until
+# Monitor mode made a new body) and a later remove_island wrote through an empty slot (crash, 2026-11-29).
+include/phys/phys_island.h|unsigned char m_in_active_islands_bits : 2;
+include/models/model_damage_info.h|struct { unsigned short delayed_response_flags : 4; unsigned short delayed_response_index : 12; };
 include/physics/bsp3d.h|__int64 front_child : 24;
 include/rasterizer/xenon/rasterizer_xenon_memory_request_types.h|unsigned long type : 6;
 include/simulation/game_interface/packed_value_types.h|unsigned int kind : 9;

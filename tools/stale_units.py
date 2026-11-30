@@ -47,12 +47,13 @@ def shim_time():
 
 def headers_time(obj):
     """The newest of the headers the unit read when it was last compiled (<obj>.deps, from cl /showIncludes, written
-    by compile-unit.sh). An object built before the deps were recorded is compared with shim/ only."""
+    by compile-unit.sh). An object without one is stale: which headers it read is unknown, and a header it read may
+    have changed or gone (2026-11-29: phys_island.h's override was dropped and no unit rebuilt)."""
     try:
         with open(obj + ".deps", encoding="utf-8", errors="replace") as f:
             deps = [l.strip() for l in f if l.strip()]
     except OSError:
-        return shim_time()
+        return float("inf")
     newest = 0.0
     for path in deps:
         if not os.path.isabs(path):
