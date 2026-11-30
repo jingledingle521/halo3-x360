@@ -63,7 +63,7 @@
   },
   {
     "unit": "port/sdk/audio/xaudio_engine.cpp",
-    "why": "C++11 brace-initialized temporaries; this compiler is C++03. Also: upstream's XAudioGetSpeakerConfig replaces the console's own (xboxkrnl), which the XAudio2 library calls while the output is being opened; upstream's version waits for that same open, so the audio thread deadlocked (found on hardware). The console's own function serves both callers.",
+    "why": "C++11 brace-initialized temporaries; this compiler is C++03. Also: upstream's XAudioGetSpeakerConfig replaces the console's own (xboxkrnl), which the XAudio2 library calls while the output is being opened; upstream's version waits for that same open, so the audio thread deadlocked (found on hardware). The console's own function serves both callers. Console memory (docs/MEMORY.md): each voice's resampler FIFO starts at one octave of pitch room and grows on demand, instead of being sized for six octaves up front (17 MB).",
     "edits": [
       {
         "regex": "\\bs_vec\\s*\\{\\s*([^{};\\n]*?)\\s*\\}",
@@ -74,6 +74,21 @@
         "find": "HRESULT XAudioGetSpeakerConfig(LPXAUDIOSPEAKERCONFIG pConfig)",
         "count": 1,
         "replace": "static HRESULT x360_unused_XAudioGetSpeakerConfig(LPXAUDIOSPEAKERCONFIG pConfig)"
+      },
+      {
+        "find": "    voice->fifo_capacity = (DWORD)(voice->max_step * k_frame_samples) + 8;\n",
+        "count": 1,
+        "replace": "    // Console memory (docs/MEMORY.md): the FIFO starts sized for one octave up at the voice's rate, not for its\n    // largest pitch (up to 6 octaves and a frequency scale of 2: 128-256 KB a voice, 17 MB over Halo 3's voices).\n    // render_source grows it to what a sound actually asks for, up to the old size (x360_fifo_grow).\n    {\n        double start_step = (double)rate / (double)k_frame_rate * 2.0;\n        if (start_step > voice->max_step)\n            start_step = voice->max_step;\n        voice->fifo_capacity = (DWORD)(start_step * k_frame_samples) + 8;\n    }\n"
+      },
+      {
+        "find": "    if (need > voice->fifo_capacity)\n        need = voice->fifo_capacity;\n    if (voice->fifo_frames < need)\n",
+        "count": 1,
+        "replace": "    if (need > voice->fifo_capacity)\n        x360_fifo_grow(voice, need);\n    if (need > voice->fifo_capacity)\n        need = voice->fifo_capacity;\n    if (voice->fifo_frames < need)\n"
+      },
+      {
+        "find": "// Under the API lock: one frame of a started source voice into voice->mix, resampled to 48 kHz.\nvoid render_source(s_voice *voice, float fade)\n",
+        "count": 1,
+        "replace": "// Console memory: make room for `need` frames (doubling, up to the size the voice's largest pitch needs), keeping\n// what the FIFO holds. On failure the old buffer stays and render_source clamps the pitch as before.\nstatic void x360_fifo_grow(s_voice *voice, DWORD need)\n{\n    DWORD limit = (DWORD)(voice->max_step * k_frame_samples) + 8;\n    if (voice->fifo_capacity >= limit)\n        return;\n    DWORD capacity = voice->fifo_capacity * 2;\n    if (capacity < need)\n        capacity = need;\n    if (capacity > limit)\n        capacity = limit;\n    float *fifo = (float *)allocate(capacity * voice->channels * sizeof(float));\n    if (fifo == 0)\n        return;\n    memcpy(fifo, voice->fifo, voice->fifo_frames * voice->channels * sizeof(float));\n    release(voice->fifo);\n    voice->fifo = fifo;\n    voice->fifo_capacity = capacity;\n}\n\n// Under the API lock: one frame of a started source voice into voice->mix, resampled to 48 kHz.\nvoid render_source(s_voice *voice, float fade)\n"
       }
     ]
   },
@@ -117,7 +132,7 @@
   },
   {
     "unit": "port/sdk/online/lan.c",
-    "why": "C99 compound literals; the file is compiled as C++03 here. Also: 16 sockets x 64 queued datagrams x 1264 bytes is 1.3 MB of receive queues; the console has only a few megabytes outside the game's fixed 444 MB block (found on hardware: the rasterizer could not allocate a 164 KB vertex buffer). 16 queued datagrams per socket.",
+    "why": "C99 compound literals; the file is compiled as C++03 here. Also: 16 sockets x 64 queued datagrams x 1264 bytes is 1.3 MB of receive queues; the console has only a few megabytes outside the game's fixed 444 MB block (found on hardware: the rasterizer could not allocate a 164 KB vertex buffer). 16 queued datagrams per socket. LAN_SOCKET_LIMIT 16 -> 6 (console memory, docs/MEMORY.md): Halo 3 opens two sockets.",
     "edits": [
       {
         "regex": "[(]port_lan_address[)]\\s*[{]\\s*([^{};\\n]*?)\\s*[}]",
@@ -128,6 +143,11 @@
         "find": "#define LAN_INBOX_SLOTS 64",
         "count": 1,
         "replace": "#define LAN_INBOX_SLOTS 16"
+      },
+      {
+        "find": "#define LAN_SOCKET_LIMIT 16",
+        "count": 1,
+        "replace": "#define LAN_SOCKET_LIMIT 6 // console memory: Halo 3 opens two (network_link.cpp: ports 1000 and 1001); 20 KB each"
       }
     ]
   },
@@ -525,17 +545,44 @@
   },
   {
     "unit": "tu/blamlibxbox/players.cpp",
-    "why": "Diagnostics (the owner's physics freeze: movement stops until a respawn): every tick, each player's unit, and the vehicle it rides, go to x360_stuck_sample (src/x360_host.cpp), which logs the physics state when the stick is pushed and the unit does not move.",
+    "why": "Diagnostics (the owner's physics freeze: movement stops until a respawn): every tick, each player's unit, and the vehicle it rides, go to x360_stuck_sample (src/x360_host.cpp), which logs the physics state when the stick is pushed and the unit does not move, with the object's header, whole datum and Havok component, next to the same bytes from the last time it moved normally.",
     "edits": [
       {
         "find": "void players_update_after_game(const struct simulation_update *)\n{\n",
         "count": 1,
-        "replace": "extern \"C\" void x360_stuck_sample(long player_index, long role, long object_index, const float *position, const float *velocity,\n    unsigned long flags, long parent, long havok, long last_motion, unsigned long physics_flags, unsigned rest, long game_time);\nstatic __forceinline void x360_stuck_object(long player_index, long role, long object_index, long game_time)\n{\n    object_datum *o = object_index != NONE ? object_get(object_index) : 0;\n    if (o)\n        x360_stuck_sample(player_index, role, object_index, &o->position.x, &o->linear_velocity.i, o->flags, o->parent_object_index,\n                          o->havok_component_index, o->last_motion_time, o->physics_flags,\n                          (unsigned)o->high_frequency_rest_ticks << 8 | o->low_frequency_rest_ticks, game_time);\n}\nvoid players_update_after_game(const struct simulation_update *)\n{\n"
+        "replace": "#include \"physics/havok_component_inline.h\"\nextern \"C\" void x360_stuck_sample(long player_index, long role, long object_index, const float *position, const float *velocity,\n    unsigned long flags, long parent, long havok, long last_motion, unsigned long physics_flags, unsigned rest, long game_time,\n    const void *header, const void *object, unsigned object_size, const void *havok_component);\nstatic __forceinline void x360_stuck_object(long player_index, long role, long object_index, long game_time)\n{\n    if (object_index == NONE)\n        return;\n    s_object_header *h = object_header_get(object_index);\n    object_datum *o = h->datum;\n    if (o)\n        x360_stuck_sample(player_index, role, object_index, &o->position.x, &o->linear_velocity.i, o->flags, o->parent_object_index,\n                          o->havok_component_index, o->last_motion_time, o->physics_flags,\n                          (unsigned)o->high_frequency_rest_ticks << 8 | o->low_frequency_rest_ticks, game_time,\n                          h, o, (unsigned)(unsigned short)h->data_size,\n                          o->havok_component_index != NONE ? (const void *)objects_havok_component_get(o->havok_component_index) : 0);\n}\nvoid players_update_after_game(const struct simulation_update *)\n{\n"
       },
       {
         "find": "        if (player->unit_index != NONE && !game_is_predicted()) {\n            long game_time = game_time_globals->time;\n",
         "count": 1,
         "replace": "        if (player->unit_index != NONE) {\n            x360_stuck_object(player_index, 0, player->unit_index, game_time_globals->time);\n            x360_stuck_object(player_index, 1, object_get(player->unit_index)->parent_object_index, game_time_globals->time);\n        }\n        if (player->unit_index != NONE && !game_is_predicted()) {\n            long game_time = game_time_globals->time;\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/graphicslibxbox/rasterizer_main.cpp",
+    "why": "Diagnostics (console memory: the renderer's start-up takes 23 MB): free physical memory after each step of c_rasterizer::shell_initialize (checkpoints 1030-1035).",
+    "edits": [
+      {
+        "find": "void c_rasterizer::shell_initialize(bool, bool)\n{\n    if (!g_rasterizer_main_initialized) {\n        if (c_rasterizer::initialize_device(false, false)) {\n            if (c_rasterizer::get_device()) {\n                rasterizer_main_initialize_gpu_buffers();\n                c_rasterizer::initialize_after_device_creation_or_reset();\n                rasterizer_main_initialize_memory();\n                rasterizer_main_lens_flares_reset();\n                g_lens_flare_globals.frame = 0;\n            }\n            g_rasterizer_main_initialized = true;\n        }\n        rasterizer_main_initialize_profile_storage();\n    }\n}\n",
+        "count": 1,
+        "replace": "extern \"C\" void x360_memory_checkpoint(unsigned system_index);\nvoid c_rasterizer::shell_initialize(bool, bool)\n{\n    if (!g_rasterizer_main_initialized) {\n        x360_memory_checkpoint(1030);\n        if (c_rasterizer::initialize_device(false, false)) {\n            x360_memory_checkpoint(1031);\n            if (c_rasterizer::get_device()) {\n                rasterizer_main_initialize_gpu_buffers();\n                x360_memory_checkpoint(1032);\n                c_rasterizer::initialize_after_device_creation_or_reset();\n                x360_memory_checkpoint(1033);\n                rasterizer_main_initialize_memory();\n                x360_memory_checkpoint(1034);\n                rasterizer_main_lens_flares_reset();\n                g_lens_flare_globals.frame = 0;\n            }\n            g_rasterizer_main_initialized = true;\n        }\n        rasterizer_main_initialize_profile_storage();\n        x360_memory_checkpoint(1035);\n    }\n}\n"
+      }
+    ]
+  },
+  {
+    "unit": "port/sdk/audio/waves_bypass.c",
+    "why": "Console memory (docs/MEMORY.md): the 64 filter states (278 KB) are allocated when the game asks for the first one, not in the image. Measured 2026-11-29 in Xenia with sound on, through the Sierra 117 opening: the game created none.",
+    "edits": [
+      {
+        "find": "static waves_state g_states[WAVES_MAX_STATES];\n",
+        "count": 1,
+        "replace": "#include <stdlib.h>\nstatic waves_state *g_states; // WAVES_MAX_STATES of them, from waves_states() on first use\nstatic waves_state *waves_states(void)\n{\n    waves_state *states = __atomic_load_n(&g_states, __ATOMIC_ACQUIRE);\n    if (states)\n        return states;\n    waves_state *fresh = (waves_state *)calloc(WAVES_MAX_STATES, sizeof(waves_state));\n    if (fresh == 0)\n        return 0;\n    waves_state *expected = 0;\n    if (__atomic_compare_exchange_n(&g_states, &expected, fresh, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))\n        return fresh;\n    free(fresh);\n    return expected;\n}\n"
+      },
+      {
+        "find": "    waves_state *state = &g_states[index];\n",
+        "count": 1,
+        "replace": "    waves_state *states = waves_states();\n    if (states == 0)\n        return 0;\n    waves_state *state = &states[index];\n"
       }
     ]
   }

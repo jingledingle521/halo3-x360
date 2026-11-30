@@ -13,12 +13,14 @@
 
 namespace {
 
-// Values up to 2 KB: HALO3_INPUT_SCRIPT lines are long (a value too long for the table is dropped whole).
-enum { k_max_settings = 32, k_max_name = 32, k_max_value = 2048, k_max_file = 16384 };
+// The file is read into one buffer and each setting points into it (names and values ended in place), so a value
+// can be as long as its line (HALO3_INPUT_SCRIPT lines are long) without a fixed slot per setting: the table was
+// 32 x 2 KB slots (65 KB of the console's memory, docs/MEMORY.md).
+enum { k_max_settings = 32, k_max_file = 16384 };
 
 struct s_setting {
-    char name[k_max_name];
-    char value[k_max_value];
+    const char *name;
+    const char *value;
 };
 
 // System Link over UDP is what this build is for, so it is on unless the file says HALO3_LAN=0.
@@ -26,22 +28,23 @@ const s_setting k_defaults[] = {
     {"HALO3_LAN", "1"},
 };
 
+char g_text[k_max_file + 1];
 s_setting g_settings[k_max_settings];
 int g_setting_count;
 LONG g_state;   // 0: not read, 1: being read, 2: ready
 
-void add(const char *name, unsigned name_length, const char *value, unsigned value_length)
+void add(char *name, unsigned name_length, char *value, unsigned value_length)
 {
-    if (g_setting_count >= k_max_settings || name_length == 0 || name_length >= k_max_name || value_length >= k_max_value)
+    if (g_setting_count >= k_max_settings || name_length == 0)
         return;
+    name[name_length] = 0;     // the '=' or a blank before it
+    value[value_length] = 0;   // the line end or a blank after the value (g_text has room past the last byte read)
     s_setting *s = &g_settings[g_setting_count++];
-    memcpy(s->name, name, name_length);
-    s->name[name_length] = 0;
-    memcpy(s->value, value, value_length);
-    s->value[value_length] = 0;
+    s->name = name;
+    s->value = value;
 }
 
-void parse(const char *text, unsigned size)
+void parse(char *text, unsigned size)
 {
     unsigned at = 0;
     while (at < size) {
@@ -74,13 +77,12 @@ void parse(const char *text, unsigned size)
 
 void read_file(void)
 {
-    static char text[k_max_file];
     HANDLE file = CreateFileA("game:\\halo3_x360.ini", GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
     if (file == INVALID_HANDLE_VALUE)
         return;
     DWORD size = 0;
-    if (ReadFile(file, text, sizeof(text), &size, 0))
-        parse(text, size);
+    if (ReadFile(file, g_text, k_max_file, &size, 0))
+        parse(g_text, size);
     CloseHandle(file);
 }
 

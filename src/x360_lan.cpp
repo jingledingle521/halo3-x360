@@ -14,6 +14,7 @@
 #include <xtl.h>
 #include <winsockx.h>
 #include <string.h>
+#include <stdio.h>
 
 #include "x360_config.h"
 
@@ -45,9 +46,15 @@ extern "C" int lan_host_startup(void)
     params.cfgSizeOfStruct = sizeof(params);
     params.cfgFlags = XNET_STARTUP_BYPASS_SECURITY;
     // An XNet that is already started reports that; either way the stack is up afterwards.
-    NetDll_XNetStartup(k_caller_title, &params);
+    int xnet = NetDll_XNetStartup(k_caller_title, &params);
     WSADATA data;
-    return NetDll_WSAStartup(k_caller_title, MAKEWORD(2, 2), &data) == 0 ? 0 : -1;
+    int wsa = NetDll_WSAStartup(k_caller_title, MAKEWORD(2, 2), &data);
+    // docs/ONLINE.md step 0: on the BadUpdate console this start-up fails; say which call and with what.
+    char text[160];
+    sprintf_s(text, sizeof(text), "x360: network start-up: XNetStartup %d, WSAStartup %d, WSAGetLastError %d", xnet, wsa,
+              wsa ? NetDll_WSAGetLastError() : 0);
+    lan_host_log(text);
+    return wsa == 0 ? 0 : -1;
 }
 
 // ---- the UDP socket -----------------------------------------------------------------------------------------

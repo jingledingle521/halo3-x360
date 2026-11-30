@@ -352,6 +352,21 @@ static DWORD WINAPI x360_main_stack_sampler(LPVOID)
     // is the one whose frames keep their contents; leftovers of earlier, deeper calls sit below it).
     for (int tick = 1;; ++tick) {
         Sleep(20000);
+        {   // free physical memory during play: a leak, or a drop just before the freeze, shows here
+            static SIZE_T s_lowest = ~(SIZE_T)0, s_previous;
+            MEMORYSTATUS status;
+            status.dwLength = sizeof(status);
+            GlobalMemoryStatus(&status);
+            if (status.dwAvailPhys < s_lowest)
+                s_lowest = status.dwAvailPhys;
+            char text[160];
+            sprintf_s(text, sizeof(text), "x360: free %ds: %u KB (%+d KB), lowest %u KB; audio heap %u KB%c", tick * 20,
+                      (unsigned)(status.dwAvailPhys >> 10),
+                      s_previous ? (int)(((long long)status.dwAvailPhys - (long long)s_previous) / 1024) : 0,
+                      (unsigned)(s_lowest >> 10), x360_audio_heap[0] >> 10, 10);
+            host_log(text);
+            s_previous = status.dwAvailPhys;
+        }
         {
             char text[160];
             sprintf_s(text, sizeof(text), "x360: probe %u %u %u %u %u %u %u node %u\n", x360_probe[0], x360_probe[1],
@@ -395,7 +410,12 @@ static DWORD WINAPI x360_main_stack_sampler(LPVOID)
             sprintf_s(text + len, sizeof(text) - len, "\n");
             host_log(text);
             ++printed;
-            for (const unsigned *q = (const unsigned *)*p; seen_count < 64 && q < g_x360_main_stack_top; q = (const unsigned *)*q)
+            // Only frames on the main stack, going up: the main thread keeps running, so a word read here can already
+            // be something else, and following it anywhere else read guest memory at random (in Xenia that wedged
+            // this thread on a load and the game with it: the first two "physics freezes" there).
+            for (const unsigned *q = (const unsigned *)*p, *below = p;
+                 seen_count < 64 && q > below && q < g_x360_main_stack_top && !((unsigned)q & 7) && x360_stack_word(q);
+                 below = q, q = (const unsigned *)*q)
                 seen[seen_count++] = q;
         }
     }
@@ -423,14 +443,68 @@ static int g_x360_memory_at_start = (x360_memory_checkpoint(1000), 0);
 // object's fields. When the stick is pushed (or the right trigger, for a vehicle) and the unit has moved less than 2 cm
 // for 45 ticks (1.5 s), its physics state goes to the debug output ("x360: STUCK"), again every 5 s while it lasts,
 // and "x360: unstuck" when it moves again.
+// With each STUCK, the object's header (16 bytes), its whole datum and its Havok component (144 bytes) are dumped
+// next to the same bytes taken the last time it moved under the stick ("good"), as "x360: dump" rows: rows that are
+// the same in both are printed once, rows that differ twice (good, then stuck). tools/stuck_diff.py lines them up.
 namespace {
-struct s_stuck_track { float position[3]; int still_ticks; bool stuck; long since; };
+const unsigned k_stuck_object_max = 0x800;
+struct s_stuck_snapshot { long object_index; long game_time; unsigned object_size; unsigned char header[16];
+                          unsigned char object[k_stuck_object_max]; unsigned char havok[144]; bool havok_valid; };
+struct s_stuck_track { float position[3]; int still_ticks; bool stuck; long since; s_stuck_snapshot good; };
 s_stuck_track g_stuck[4][2];
+s_stuck_snapshot g_stuck_now;
+
+void stuck_snapshot(s_stuck_snapshot &s, long object_index, long game_time, const void *header, const void *object,
+                    unsigned object_size, const void *havok_component)
+{
+    s.object_index = object_index;
+    s.game_time = game_time;
+    s.object_size = object_size && object_size <= k_stuck_object_max ? object_size : k_stuck_object_max;
+    memcpy(s.header, header, sizeof(s.header));
+    memset(s.object, 0, sizeof(s.object));
+    if (x360_mapped(object, s.object_size))
+        memcpy(s.object, object, s.object_size);
+    s.havok_valid = havok_component && x360_mapped(havok_component, sizeof(s.havok));
+    if (s.havok_valid)
+        memcpy(s.havok, havok_component, sizeof(s.havok));
+}
+
+void stuck_dump_block(const char *what, const unsigned char *good, const unsigned char *now, unsigned size, bool good_valid)
+{
+    char text[200];
+    for (unsigned at = 0; at < size; at += 16) {
+        const unsigned *n = (const unsigned *)(now + at);
+        const unsigned *g = (const unsigned *)(good + at);
+        bool same = good_valid && memcmp(good + at, now + at, 16) == 0;
+        if (good_valid && !same) {
+            sprintf_s(text, sizeof(text), "x360: dump %s %04x good %08x %08x %08x %08x%c", what, at, g[0], g[1], g[2], g[3], 10);
+            host_log(text);
+        }
+        sprintf_s(text, sizeof(text), "x360: dump %s %04x %s %08x %08x %08x %08x%c", what, at, same ? "same" : "now ", n[0], n[1],
+                  n[2], n[3], 10);
+        host_log(text);
+    }
+}
+
+void stuck_dump(const s_stuck_snapshot &good, const s_stuck_snapshot &now)
+{
+    bool good_valid = good.object_index == now.object_index && good.object_size == now.object_size;
+    char text[160];
+    sprintf_s(text, sizeof(text), "x360: dump begin object %08lx size %x good tick %ld (%s) now tick %ld%c", now.object_index,
+              now.object_size, good.game_time, good_valid ? "same object" : "none", now.game_time, 10);
+    host_log(text);
+    stuck_dump_block("header", good.header, now.header, sizeof(now.header), good_valid);
+    stuck_dump_block("object", good.object, now.object, now.object_size, good_valid);
+    if (now.havok_valid)
+        stuck_dump_block("havok", good.havok, now.havok, sizeof(now.havok), good_valid && good.havok_valid);
+    host_log("x360: dump end\n");
+}
 }
 
 extern "C" void x360_stuck_sample(long player, long role, long object_index, const float *position, const float *velocity,
                                   unsigned long flags, long parent, long havok, long last_motion, unsigned long physics_flags,
-                                  unsigned rest, long game_time)
+                                  unsigned rest, long game_time, const void *header, const void *object, unsigned object_size,
+                                  const void *havok_component)
 {
     if (player < 0 || player > 3 || role < 0 || role > 1)
         return;
@@ -445,6 +519,8 @@ extern "C" void x360_stuck_sample(long player, long role, long object_index, con
     if (dx * dx + dy * dy + dz * dz > 0.02f * 0.02f) {
         memcpy(t.position, position, sizeof(t.position));
         t.still_ticks = 0;
+        if (pushing && !t.stuck && (t.good.object_index != object_index || game_time - t.good.game_time >= 30))
+            stuck_snapshot(t.good, object_index, game_time, header, object, object_size, havok_component);
         if (t.stuck) {
             what = "unstuck";
             t.stuck = false;
@@ -467,6 +543,10 @@ extern "C" void x360_stuck_sample(long player, long role, long object_index, con
               what, player, role ? "vehicle" : "unit", object_index, game_time, t.since, position[0], position[1], position[2],
               velocity[0], velocity[1], velocity[2], flags, parent, havok, last_motion, physics_flags, rest, 10);
     host_log(text);
+    if (what[0] == 'S' && t.still_ticks == 45) {   // the first report of each stuck spell: the bytes, next to the good ones
+        stuck_snapshot(g_stuck_now, object_index, game_time, header, object, object_size, havok_component);
+        stuck_dump(t.good, g_stuck_now);
+    }
 }
 
 // ---- crash handling: log the fault, then go back to the dashboard (Aurora) ----------------------------------------

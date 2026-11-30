@@ -64,6 +64,13 @@ def main():
             print("leg %d: blocked (change %.1f), backed off (change %.1f)" % (leg, c, c2), flush=True)
             if c2 < 2.0:
                 frame(x, "freeze_%d" % leg)
+                # where every guest thread is, twice: the ones that do not move are where it is stuck
+                with open(os.path.join(OUT, "freeze_%d_stacks.txt" % leg), "w") as f:
+                    for sample in range(2):
+                        f.write("sample %d\n" % sample)
+                        f.write(x.cmd("stacks").replace(";", "\n") + "\n")
+                        time.sleep(2)
+                print("stacks: %s" % os.path.join(OUT, "freeze_%d_stacks.txt" % leg), flush=True)
                 for l in stuck_lines(log, seen):
                     print("   log:", l, flush=True)
                 print("FREEZE? leg %d: nothing moved while driving or reversing" % leg, flush=True)
