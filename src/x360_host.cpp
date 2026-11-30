@@ -283,6 +283,9 @@ extern "C" volatile float x360_probe_f[16] = { 0 };  // values a diagnostic unit
 // Free physical memory after each game system's initialize (game.cpp calls it): the console's budget is tight
 // (the image beside the game's fixed 423 MiB block), and this shows what each system takes, in the debug output.
 extern "C" volatile unsigned x360_audio_heap[3] = { 0 };
+// The most outputs and channel-map entries the game asks a voice for (xaudio_engine.cpp set_outputs): source voices
+// [0], [1], submix and mastering voices [2], [3]. Sizes the voice record's routing table (docs/MEMORY.md).
+extern "C" volatile unsigned x360_audio_routes[4] = { 0 };
 // The audio engine's allocations by calling site (return address; resolve with build/link/pass2.map), logged after
 // sound start-up (checkpoint 1020).
 static struct { unsigned site, bytes, count; } g_x360_audio_sites[24];
@@ -360,10 +363,12 @@ static DWORD WINAPI x360_main_stack_sampler(LPVOID)
             if (status.dwAvailPhys < s_lowest)
                 s_lowest = status.dwAvailPhys;
             char text[160];
-            sprintf_s(text, sizeof(text), "x360: free %ds: %u KB (%+d KB), lowest %u KB; audio heap %u KB%c", tick * 20,
+            sprintf_s(text, sizeof(text),
+                      "x360: free %ds: %u KB (%+d KB), lowest %u KB; audio heap %u KB; routes %u/%u %u/%u%c", tick * 20,
                       (unsigned)(status.dwAvailPhys >> 10),
                       s_previous ? (int)(((long long)status.dwAvailPhys - (long long)s_previous) / 1024) : 0,
-                      (unsigned)(s_lowest >> 10), x360_audio_heap[0] >> 10, 10);
+                      (unsigned)(s_lowest >> 10), x360_audio_heap[0] >> 10, x360_audio_routes[0], x360_audio_routes[1],
+                      x360_audio_routes[2], x360_audio_routes[3], 10);
             host_log(text);
             s_previous = status.dwAvailPhys;
         }
@@ -583,6 +588,36 @@ extern "C" LONG x360_crash_filter(DWORD code, EXCEPTION_POINTERS *info)
         frame = back;
     }
     return EXCEPTION_EXECUTE_HANDLER;
+}
+
+// main_halt_and_display_errors (main.cpp, unit-edits.json) calls this first: the game is about to show its "disc
+// unreadable" screen, which about ten different failures lead to (a tag resource page, the font cache, game state,
+// ...). Logs who called it, the call chain and the free memory, so the PC can tell which (tools/loadwatch.py).
+extern "C" VOID NTAPI RtlCaptureContext(PCONTEXT context);   // xboxkrnl; not declared by the XDK's headers
+
+extern "C" void x360_report_halt(void *caller)
+{
+    char text[192];
+    MEMORYSTATUS status;
+    status.dwLength = sizeof(status);
+    GlobalMemoryStatus(&status);
+    sprintf_s(text, sizeof(text), "x360: HALT (disc unreadable screen) from %08x, %u KB free, audio heap %u KB%c",
+              (unsigned)caller, (unsigned)(status.dwAvailPhys >> 10), x360_audio_heap[0] >> 10, 10);
+    host_log(text);
+    CONTEXT context;
+    memset(&context, 0, sizeof(context));
+    RtlCaptureContext(&context);
+    unsigned frame = (unsigned)context.Gpr1;
+    for (int depth = 0; depth < 24 && frame; ++depth) {
+        if (frame & 7 || XQueryMemoryProtect((LPVOID)frame) == 0)
+            break;
+        unsigned back = *(const unsigned *)frame;
+        if (back <= frame || back - frame > 0x40000 || XQueryMemoryProtect((LPVOID)(back - 8)) == 0)
+            break;
+        sprintf_s(text, sizeof(text), "x360: HALT frame %2d ret=%08x%c", depth, *(const unsigned *)(back - 8), 10);
+        host_log(text);
+        frame = back;
+    }
 }
 
 extern "C" void x360_crash_exit(void)

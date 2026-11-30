@@ -63,7 +63,7 @@
   },
   {
     "unit": "port/sdk/audio/xaudio_engine.cpp",
-    "why": "C++11 brace-initialized temporaries; this compiler is C++03. Also: upstream's XAudioGetSpeakerConfig replaces the console's own (xboxkrnl), which the XAudio2 library calls while the output is being opened; upstream's version waits for that same open, so the audio thread deadlocked (found on hardware). The console's own function serves both callers. Console memory (docs/MEMORY.md): each voice's resampler FIFO starts at one octave of pitch room and grows on demand, instead of being sized for six octaves up front (17 MB).",
+    "why": "C++11 brace-initialized temporaries; this compiler is C++03. Also: upstream's XAudioGetSpeakerConfig replaces the console's own (xboxkrnl), which the XAudio2 library calls while the output is being opened; upstream's version waits for that same open, so the audio thread deadlocked (found on hardware). The console's own function serves both callers. Console memory (docs/MEMORY.md): each voice's resampler FIFO starts at one octave of pitch room and grows on demand, instead of being sized for six octaves up front (17 MB). Console memory: an XMA voice's streams and decoders are created when it first has data to play and freed when nothing is queued, instead of with the voice (3.3 MB for Halo 3's idle voice pool). Console memory: each output route's channel-map entries are allocated to the map's size instead of a fixed 64 per output (the voice record was 8.7 KB, mostly this table).",
     "edits": [
       {
         "regex": "\\bs_vec\\s*\\{\\s*([^{};\\n]*?)\\s*\\}",
@@ -89,6 +89,71 @@
         "find": "// Under the API lock: one frame of a started source voice into voice->mix, resampled to 48 kHz.\nvoid render_source(s_voice *voice, float fade)\n",
         "count": 1,
         "replace": "// Console memory: make room for `need` frames (doubling, up to the size the voice's largest pitch needs), keeping\n// what the FIFO holds. On failure the old buffer stays and render_source clamps the pitch as before.\nstatic void x360_fifo_grow(s_voice *voice, DWORD need)\n{\n    DWORD limit = (DWORD)(voice->max_step * k_frame_samples) + 8;\n    if (voice->fifo_capacity >= limit)\n        return;\n    DWORD capacity = voice->fifo_capacity * 2;\n    if (capacity < need)\n        capacity = need;\n    if (capacity > limit)\n        capacity = limit;\n    float *fifo = (float *)allocate(capacity * voice->channels * sizeof(float));\n    if (fifo == 0)\n        return;\n    memcpy(fifo, voice->fifo, voice->fifo_frames * voice->channels * sizeof(float));\n    release(voice->fifo);\n    voice->fifo = fifo;\n    voice->fifo_capacity = capacity;\n}\n\n// Under the API lock: one frame of a started source voice into voice->mix, resampled to 48 kHz.\nvoid render_source(s_voice *voice, float fade)\n"
+      },
+      {
+        "find": "    if (streams != 0) {\n        voice->streams = (s_xma_stream *)allocate(streams * sizeof(s_xma_stream));\n        if (voice->streams == 0) {\n            XAudioVoice_Release((IXAudioVoice *)voice);\n            return E_OUTOFMEMORY;\n        }\n        voice->stream_count = streams;\n        DWORD first = 0;\n        for (DWORD s = 0; s < streams; s++) {\n            s_xma_stream &stream = voice->streams[s];\n            stream.channels = format.Stream[s].ChannelCount;\n            stream.first_channel = (BYTE)first;\n            first += stream.channels;\n            stream.decoder = (xma_decoder *)allocate(xma_decoder_size());\n            if (stream.decoder == 0 || !xma_decoder_init(stream.decoder, format.Stream[s].SampleRate != 0 ?\n                    format.Stream[s].SampleRate : rate, stream.channels)) {\n                XAudioVoice_Release((IXAudioVoice *)voice);\n                return E_OUTOFMEMORY;\n            }\n            stream.decoded_frame = -1;\n        }\n    }\n",
+        "count": 1,
+        "replace": "    if (streams != 0)\n        voice->stream_count = streams; // the streams and decoders: x360_streams_acquire, on first play\n"
+      },
+      {
+        "find": "void reset_fifo(s_voice *voice)\n{\n",
+        "count": 1,
+        "replace": "// Console memory (docs/MEMORY.md): an XMA voice's streams (frame buffer and decoded samples, about 11 KB each) and\n// decoders (about 13 KB each) exist only while the voice has data to play. Halo 3 keeps a pool of about 130 voices,\n// most of them idle; created with the voice they took 3.3 MB. x360_streams_acquire makes them when a packet is\n// prepared or read; x360_streams_release frees them when nothing is queued (flush, drain, stop), where nothing\n// carries over to the next packet and xma_start resets the decoder anyway.\nstatic void x360_streams_release(s_voice *voice)\n{\n    if (voice->streams == 0)\n        return;\n    for (DWORD s = 0; s < voice->stream_count; s++)\n        release(voice->streams[s].decoder);\n    release(voice->streams);\n    voice->streams = 0;\n}\n\nstatic bool x360_streams_acquire(s_voice *voice)\n{\n    if (voice->streams != 0)\n        return true;\n    if (voice->stream_count == 0)\n        return false;\n    voice->streams = (s_xma_stream *)allocate(voice->stream_count * sizeof(s_xma_stream));\n    if (voice->streams == 0)\n        return false;\n    DWORD first = 0;\n    for (DWORD s = 0; s < voice->stream_count; s++) {\n        s_xma_stream &stream = voice->streams[s];\n        stream.channels = voice->format.Stream[s].ChannelCount;\n        stream.first_channel = (BYTE)first;\n        first += stream.channels;\n        stream.decoded_frame = -1;\n        stream.decoder = (xma_decoder *)allocate(xma_decoder_size());\n        if (stream.decoder == 0 || !xma_decoder_init(stream.decoder, voice->format.Stream[s].SampleRate != 0 ?\n                voice->format.Stream[s].SampleRate : voice->rate, stream.channels)) {\n            x360_streams_release(voice); // release() takes the null decoders of the streams not reached\n            return false;\n        }\n    }\n    return true;\n}\n\nvoid reset_fifo(s_voice *voice)\n{\n"
+      },
+      {
+        "find": "    for (DWORD s = 0; s < voice->stream_count; s++) {\n        // whatever comes next starts its data over\n        voice->streams[s].carried_data = 0;\n        voice->streams[s].carried_bytes = 0;\n    }\n",
+        "count": 1,
+        "replace": "    x360_streams_release(voice); // nothing queued: whatever comes next starts its data over, on fresh streams\n"
+      },
+      {
+        "find": "void read_xma(s_voice *voice, const s_packet &packet, DWORD from, DWORD count, float *out)\n{\n    const DWORD channels = voice->channels;\n",
+        "count": 1,
+        "replace": "void read_xma(s_voice *voice, const s_packet &packet, DWORD from, DWORD count, float *out)\n{\n    const DWORD channels = voice->channels;\n    if (!x360_streams_acquire(voice)) {\n        memset(out, 0, count * channels * sizeof(float)); // no memory for the decoder: silence\n        return;\n    }\n"
+      },
+      {
+        "find": "    packet.prepared = true;\n    if (!is_xma(voice))\n        return;\n",
+        "count": 1,
+        "replace": "    packet.prepared = true;\n    if (!is_xma(voice))\n        return;\n    if (!x360_streams_acquire(voice))\n        return; // read_xma plays silence\n"
+      },
+      {
+        "find": "                voice->state &= ~(XAUDIOSOURCESTATE_STARTED | XAUDIOSOURCESTATE_DISCONTINUITY);\n",
+        "count": 1,
+        "replace": "                voice->state &= ~(XAUDIOSOURCESTATE_STARTED | XAUDIOSOURCESTATE_DISCONTINUITY);\n                x360_streams_release(voice);\n"
+      },
+      {
+        "find": "        voice->state &= ~(XAUDIOSOURCESTATE_STOPPING | XAUDIOSOURCESTATE_STARTED);\n        if (g_trace)\n            trace_end(voice, \"stop\");\n",
+        "count": 1,
+        "replace": "        voice->state &= ~(XAUDIOSOURCESTATE_STOPPING | XAUDIOSOURCESTATE_STARTED);\n        if (g_trace)\n            trace_end(voice, \"stop\");\n        if (voice->packet_count == 0)\n            x360_streams_release(voice);\n"
+      },
+      {
+        "find": "        voice->state &= ~(XAUDIOSOURCESTATE_STARTED | XAUDIOSOURCESTATE_STOPPING);\n    } else if (voice->state & XAUDIOSOURCESTATE_STARTED)\n",
+        "count": 1,
+        "replace": "        voice->state &= ~(XAUDIOSOURCESTATE_STARTED | XAUDIOSOURCESTATE_STOPPING);\n        if (voice->packet_count == 0)\n            x360_streams_release(voice);\n    } else if (voice->state & XAUDIOSOURCESTATE_STARTED)\n"
+      },
+      {
+        "find": "    s_route_entry entries[k_max_map_entries];\n};\n",
+        "count": 1,
+        "replace": "    // Console memory (docs/MEMORY.md): sized to the route's map (x360_route_reserve), not k_max_map_entries for\n    // every output of every voice (6 KB a voice). Measured in Xenia: source voices map up to 36 entries,\n    // submixes 8.\n    s_route_entry *entries;\n    DWORD capacity;\n};\n"
+      },
+      {
+        "find": "void set_outputs(s_voice *voice, LPCXAUDIOVOICEOUTPUT output)\n{\n",
+        "count": 1,
+        "replace": "// Console memory: room for `count` entries in a route (kept for the voice's life, grown when a map needs more).\nstatic bool x360_route_reserve(s_route &route, DWORD count)\n{\n    if (count <= route.capacity)\n        return true;\n    s_route_entry *entries = (s_route_entry *)allocate(count * sizeof(s_route_entry));\n    if (entries == 0)\n        return false;\n    release(route.entries);\n    route.entries = entries;\n    route.capacity = count;\n    return true;\n}\n\nvoid set_outputs(s_voice *voice, LPCXAUDIOVOICEOUTPUT output)\n{\n"
+      },
+      {
+        "find": "        route.destination = g_master;\n        route.count = 0;\n",
+        "count": 1,
+        "replace": "        route.destination = g_master;\n        route.count = 0;\n        if (!x360_route_reserve(route, k_master_channels))\n            return;\n"
+      },
+      {
+        "find": "        route.count = 0;\n        if (entry.pChannelMap == 0 || entry.pChannelMap->paEntries == 0)\n            continue;\n",
+        "count": 1,
+        "replace": "        route.count = 0;\n        if (entry.pChannelMap == 0 || entry.pChannelMap->paEntries == 0)\n            continue;\n        if (!x360_route_reserve(route, entry.pChannelMap->EntryCount < k_max_map_entries ?\n                entry.pChannelMap->EntryCount : k_max_map_entries))\n            continue;\n"
+      },
+      {
+        "find": "    release(voice->fifo);\n    release(voice->mix);\n    voice->magic = 0;\n",
+        "count": 1,
+        "replace": "    for (DWORD r = 0; r < k_max_outputs; r++)\n        release(voice->outputs[r].entries);\n    release(voice->fifo);\n    release(voice->mix);\n    voice->magic = 0;\n"
       }
     ]
   },
@@ -357,7 +422,7 @@
   },
   {
     "unit": "tu/blamlibxbox/main.cpp",
-    "why": "Diagnostics (cheap, permanent): the frame count and the step of main_loop_body the main thread is in (x360_probe[7], x360_probe[6]: 1000 + the step), for the stack sampler (src/x360_host.cpp, HALO3_X360_SAMPLER).",
+    "why": "Diagnostics (cheap, permanent): the frame count and the step of main_loop_body the main thread is in (x360_probe[7], x360_probe[6]: 1000 + the step), for the stack sampler (src/x360_host.cpp, HALO3_X360_SAMPLER). Diagnostics: main_halt_and_display_errors reports its caller, call chain and free memory (x360_report_halt) before the disc unreadable screen.",
     "edits": [
       {
         "find": "// blamlibxbox/main.obj: from the records 0x80278 0x84820 0x84af0 0xa3ea0 0x126b38 0x13f858 0x13f958 0x141ea0 0x142720 0x192420 0x1a8388 0x1a8398 0x1a83e8 0x1a8480 0x1a8838 0x1a8a08 0x1a8ed8 0x1a9678 0x1a9790 0x1a9940 0x1a9a68 0x1a9c08 0x1a9c70 0x1a9cd0 0x1a9da8 0x1a9e28 0x1a9f50 0x1a9fd8 0x1aa040 0x1aa0f0 0x1aa1d0 0x1aa240 0x1aa2e8 0x1aa350 0x1aa498 0x1aab08 0x1aac60 0x1aad00 0x1aade0 0x1aae88 0x1aaec0 0x1aaf60 0x1aaf78 0x1acce8 0x1acf10 0x1ad0f0 0x1ad158 0x1ad2d8 0x1ad470 0x1b2f48 0x1ba700 0x1ba720 0x1ba740 0x1e4828 0x1e4900 0x1e4a28 0x1e4a40 0x1e4c00 0x1e4ca8 0x1e4e30 0x1e7420 0x1f0630 0x211690 0x211810 0x211ab8 0x2197d0 0x2261a8 0x2263b8 0x2a7050 0x2a7188 0x2a74f0 0x2a7678 0x2a83c8 0x2a84e8 0x2a8798 0x2a8a60 0x2a8cc0 0x2a8da0 0x2a8e70 0x2a8f10 0x2a9058 0x2a9198 0x2a9308 0x2a9458 0x2a95a0 0x2a9708 0x2a9798 0x2a9898 0x2a9938 0x2a9b70 0x2a9e58 0x2a9f28 0x2aa040 0x2ff870 0x2ff8d8 0x44a9d8 0x46b000\n",
@@ -373,6 +438,11 @@
         "find": "    main_update_startup_menu_launch();\n    game_state_process_pending_changes();\n    if ((unsigned char)main_has_pending_state_changes() == 0)\n        return;\n\n    unsigned long lock = (int)::_internal_halt_render_thread_and_lock_resources((char const *)\"..\\\\main\\\\main.cpp\", 758);\n",
         "count": 1,
         "replace": "    x360_probe[5] = 1;\n    main_update_startup_menu_launch();\n    x360_probe[5] = 2;\n    game_state_process_pending_changes();\n    if ((unsigned char)main_has_pending_state_changes() == 0)\n        return;\n\n    x360_probe[5] = 3;\n    unsigned long lock = (int)::_internal_halt_render_thread_and_lock_resources((char const *)\"..\\\\main\\\\main.cpp\", 758);\n    x360_probe[5] = 9;\n"
+      },
+      {
+        "find": "void main_halt_and_display_errors()\n{\n",
+        "count": 1,
+        "replace": "extern \"C\" void x360_report_halt(void *caller);\nvoid main_halt_and_display_errors()\n{\n    x360_report_halt(_ReturnAddress()); // diagnostics: which failure leads to the disc unreadable screen\n"
       }
     ]
   },
@@ -518,7 +588,17 @@
       {
         "find": "void *allocate(DWORD bytes) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes); }\n",
         "count": 1,
-        "replace": "extern \"C\" volatile unsigned x360_audio_heap[3];\nextern \"C\" void x360_audio_site(void *site, unsigned bytes);\nvoid *allocate(DWORD bytes) { x360_audio_heap[0] += bytes; x360_audio_heap[1]++; if (bytes > x360_audio_heap[2]) x360_audio_heap[2] = bytes; x360_audio_site(_ReturnAddress(), bytes); return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes); }\n"
+        "replace": "extern \"C\" volatile unsigned x360_audio_routes[4];\nextern \"C\" volatile unsigned x360_audio_heap[3];\nextern \"C\" void x360_audio_site(void *site, unsigned bytes);\nvoid *allocate(DWORD bytes) { x360_audio_heap[0] += bytes; x360_audio_heap[1]++; if (bytes > x360_audio_heap[2]) x360_audio_heap[2] = bytes; x360_audio_site(_ReturnAddress(), bytes); return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes); }\n"
+      },
+      {
+        "find": "void release(void *memory)\n{\n    if (memory != 0)\n        HeapFree(GetProcessHeap(), 0, memory);\n}\n",
+        "count": 1,
+        "replace": "void release(void *memory)\n{\n    if (memory != 0) {\n        x360_audio_heap[0] -= (unsigned)HeapSize(GetProcessHeap(), 0, memory); // live bytes\n        HeapFree(GetProcessHeap(), 0, memory);\n    }\n}\n"
+      },
+      {
+        "find": "        for (DWORD k = 0; k < entry.pChannelMap->EntryCount && k < k_max_map_entries; k++) {\n",
+        "count": 1,
+        "replace": "        {   // diagnostics (docs/MEMORY.md, the voice record's routing table): the most outputs and channel-map\n            // entries asked for, source voices in x360_audio_routes[0..1], others in [2..3]\n            unsigned base = voice->type == k_voice_source ? 0 : 2;\n            if (output->EntryCount > x360_audio_routes[base]) x360_audio_routes[base] = output->EntryCount;\n            if (entry.pChannelMap->EntryCount > x360_audio_routes[base + 1]) x360_audio_routes[base + 1] = entry.pChannelMap->EntryCount;\n        }\n        for (DWORD k = 0; k < entry.pChannelMap->EntryCount && k < k_max_map_entries; k++) {\n"
       }
     ]
   },
@@ -577,7 +657,7 @@
       {
         "find": "static waves_state g_states[WAVES_MAX_STATES];\n",
         "count": 1,
-        "replace": "#include <stdlib.h>\nstatic waves_state *g_states; // WAVES_MAX_STATES of them, from waves_states() on first use\nstatic waves_state *waves_states(void)\n{\n    waves_state *states = __atomic_load_n(&g_states, __ATOMIC_ACQUIRE);\n    if (states)\n        return states;\n    waves_state *fresh = (waves_state *)calloc(WAVES_MAX_STATES, sizeof(waves_state));\n    if (fresh == 0)\n        return 0;\n    waves_state *expected = 0;\n    if (__atomic_compare_exchange_n(&g_states, &expected, fresh, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))\n        return fresh;\n    free(fresh);\n    return expected;\n}\n"
+        "replace": "extern \"C\" void lan_host_log(const char *text);\n#include <stdlib.h>\nstatic waves_state *g_states; // WAVES_MAX_STATES of them, from waves_states() on first use\nstatic waves_state *waves_states(void)\n{\n    waves_state *states = __atomic_load_n(&g_states, __ATOMIC_ACQUIRE);\n    if (states)\n        return states;\n    waves_state *fresh = (waves_state *)calloc(WAVES_MAX_STATES, sizeof(waves_state));\n    if (fresh == 0) {\n        lan_host_log(\"x360: waves_bypass: no memory for the filter states\");\n        return 0;\n    }\n    lan_host_log(\"x360: waves_bypass: filter states allocated\");\n    waves_state *expected = 0;\n    if (__atomic_compare_exchange_n(&g_states, &expected, fresh, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))\n        return fresh;\n    free(fresh);\n    return expected;\n}\n"
       },
       {
         "find": "    waves_state *state = &g_states[index];\n",
