@@ -775,5 +775,203 @@
         "replace": "#if 1 // x360: the portable branch (plain __clang__ guard choosing data, not syntax; docs/PORTABLE.md)\n        float body_speed_squared = biped_dead_velocity_magnitude_squared(body_velocity);\n"
       }
     ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/network_link.cpp",
+    "why": "Diagnostics (System Link with the PC build: the host ignores the joiner's connect-establish): x360_net_logf (src/x360_host.cpp) reports packets with no channel, channel packets that fail to read and the messages they carry, and each connect-establish against the channel's identifiers.",
+    "edits": [
+      {
+        "find": "void c_network_link::process_packet_internal(const s_link_packet *packet)\n{\n",
+        "count": 1,
+        "replace": "extern \"C\" void x360_net_logf(const char *format, ...);\nvoid c_network_link::process_packet_internal(const s_link_packet *packet)\n{\n"
+      },
+      {
+        "find": "        c_network_channel *channel = get_associated_channel(&packet->address);\n        if (channel != 0 && !channel->closed()) {\n",
+        "count": 1,
+        "replace": "        c_network_channel *channel = get_associated_channel(&packet->address);\n        if (channel == 0 || channel->closed())\n            x360_net_logf(\"link: channel packet (%ld game bytes) from %08lx:%u has %s\", packet->game_size,\n                packet->address.address.ipv4_address, (unsigned)packet->address.port,\n                channel == 0 ? \"no channel\" : \"a closed channel\");\n        if (channel != 0 && !channel->closed()) {\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/network_channel.cpp",
+    "why": "Diagnostics (System Link with the PC build: the host ignores the joiner's connect-establish): x360_net_logf (src/x360_host.cpp) reports packets with no channel, channel packets that fail to read and the messages they carry, and each connect-establish against the channel's identifiers. Diagnostics (System Link with the PC build): the connection layer's sequence reading and the message queue's fragments, to see why a channel packet's connect-establish never comes out of the queue.",
+    "edits": [
+      {
+        "find": "// @address 0x4186d8 ?receive_packet@c_network_channel@@QAA_NPAVc_bitstream@@J_N@Z\n",
+        "count": 1,
+        "replace": "extern \"C\" void x360_net_logf(const char *format, ...);\n// @address 0x4186d8 ?receive_packet@c_network_channel@@QAA_NPAVc_bitstream@@J_N@Z\n"
+      },
+      {
+        "find": "    if (packet->error_occurred())\n        problem = _network_read_result_error;\n    switch (problem)\n    {\n",
+        "count": 1,
+        "replace": "    if (packet->error_occurred())\n        problem = _network_read_result_error;\n    if (problem != _network_read_result_success && !consistency_check)\n        x360_net_logf(\"channel %08lx (state %d, id %08lx): packet of %ld bytes not read: result %ld, sequence %ld\",\n            (unsigned long)this, (int)m_state, m_identifier, size_on_wire, problem, sequence_number);\n    switch (problem)\n    {\n"
+      },
+      {
+        "find": "            while (m_message_queue.retrieve_message(&message_type, &message_size, 0x10000, &g_network_message_decode_buffer))\n            {\n",
+        "count": 1,
+        "replace": "            while (m_message_queue.retrieve_message(&message_type, &message_size, 0x10000, &g_network_message_decode_buffer))\n            {\n                x360_net_logf(\"channel %08lx (state %d, id %08lx): message type %d (%ld bytes)%s\",\n                    (unsigned long)this, (int)m_state, m_identifier, (int)message_type, message_size,\n                    established() || message_type == _network_message_type_connect_establish ? \"\" : \", not established: dropped\");\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/network_message_handler.cpp",
+    "why": "Diagnostics (System Link with the PC build: the host ignores the joiner's connect-establish): x360_net_logf (src/x360_host.cpp) reports packets with no channel, channel packets that fail to read and the messages they carry, and each connect-establish against the channel's identifiers.",
+    "edits": [
+      {
+        "find": "void network_message_handler_handle_connect_establish(c_network_channel *channel, const s_network_message_connect_establish *message)\n{\n    e_network_channel_state state = channel->get_state();\n",
+        "count": 1,
+        "replace": "extern \"C\" void x360_net_logf(const char *format, ...);\nvoid network_message_handler_handle_connect_establish(c_network_channel *channel, const s_network_message_connect_establish *message)\n{\n    e_network_channel_state state = channel->get_state();\n    x360_net_logf(\"connect-establish on channel %08lx (state %d, id %08lx, remote id %08lx): message remote id %08lx, id %08lx\",\n        (unsigned long)channel, (int)state, channel->m_identifier, channel->m_remote_identifier,\n        message->remote_identifier, message->identifier);\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/network_connection.cpp",
+    "why": "Diagnostics (System Link with the PC build): the connection layer's sequence reading and the message queue's fragments, to see why a channel packet's connect-establish never comes out of the queue.",
+    "edits": [
+      {
+        "find": "e_network_read_result c_network_connection::read_from_packet(long *packet_sequence_number, c_bitstream *packet)\n{\n",
+        "count": 1,
+        "replace": "extern \"C\" void x360_net_logf(const char *format, ...);\ne_network_read_result c_network_connection::read_from_packet(long *packet_sequence_number, c_bitstream *packet)\n{\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/network_message_queue.cpp",
+    "why": "Diagnostics (System Link with the PC build): the connection layer's sequence reading and the message queue's fragments, to see why a channel packet's connect-establish never comes out of the queue. Cross-play: the message buffers' CRC word travels in the packet as raw memory; the console keeps it in the PC's little-endian order (x360_crc_wire), or every in-band message between console and PC was dropped. Diagnostics: the message types this console sends (cross-play with the PC build).",
+    "edits": [
+      {
+        "find": "__forceinline void c_network_message_queue::free_first_incoming_fragment()\n",
+        "count": 1,
+        "replace": "// x360 (cross-play with the PC builds): a message buffer's CRC is a native word copied into the packet with the\n// message, so its byte order travels; the PC's is little-endian. The console writes and reads it little-endian\n// too, or each side drops every in-band message from the other (connect-establish first: joins timed out).\n#if defined(_XBOX) && !defined(__clang__)\nstatic __forceinline unsigned long x360_crc_wire(unsigned long crc) { return _byteswap_ulong(crc); }\n#else\nstatic __forceinline unsigned long x360_crc_wire(unsigned long crc) { return crc; }\n#endif\n\n__forceinline void c_network_message_queue::free_first_incoming_fragment()\n"
+      },
+      {
+        "find": "        g_network_connect_establish_buffer.crc = crc_checksum_buffer(-1, &g_network_connect_establish_buffer, byte_count);\n",
+        "count": 1,
+        "replace": "        g_network_connect_establish_buffer.crc = x360_crc_wire(crc_checksum_buffer(-1, &g_network_connect_establish_buffer, byte_count));\n"
+      },
+      {
+        "find": "    g_network_message_send_buffer.crc = crc_checksum_buffer(-1, &g_network_message_send_buffer, byte_count);\n",
+        "count": 1,
+        "replace": "    g_network_message_send_buffer.crc = x360_crc_wire(crc_checksum_buffer(-1, &g_network_message_send_buffer, byte_count));\n"
+      },
+      {
+        "find": "        unsigned long expected_crc = g_network_message_receive_buffer.crc;\n",
+        "count": 1,
+        "replace": "        unsigned long expected_crc = x360_crc_wire(g_network_message_receive_buffer.crc);\n"
+      },
+      {
+        "find": "void c_network_message_queue::send_message(e_network_message_type network_message_type, long size, const void *message) {\n",
+        "count": 1,
+        "replace": "extern \"C\" void x360_net_logf(const char *format, ...);\nvoid c_network_message_queue::send_message(e_network_message_type network_message_type, long size, const void *message) {\n    x360_net_logf(\"queue %08lx: sending message type %d (%ld bytes)\", (unsigned long)this, (int)network_message_type, size);\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/network_session_parameters.cpp",
+    "why": "Diagnostics (System Link with the PC build: the joining side shows the map unavailable, names and art blank): each chunked session parameter (game and map variants) logs its checksum check and whether it decoded. Cross-play: the parameter masks (cleared, updated, change-request) travel as raw 64-bit memory; the console sends and reads them in the PC's little-endian order, or it applied the wrong parameters to the wrong data and left the session (2026-11-29, in the PC's lobby with the map unavailable).",
+    "edits": [
+      {
+        "find": "#include \"memory/crc.h\"\n",
+        "count": 1,
+        "replace": "#include \"memory/crc.h\"\nextern \"C\" void x360_net_logf(const char *format, ...);\n"
+      },
+      {
+        "regex": "if \\(checksum != m_update_checksum\\)\\n",
+        "count": 3,
+        "replace": "x360_net_logf(\"chunked parameter %08lx: update %s (checksum %08lx, expected %08lx)\", (unsigned long)this, checksum == m_update_checksum ? \"matches\" : \"MISMATCH\", checksum, m_update_checksum);\n            if (checksum != m_update_checksum)\n"
+      },
+      {
+        "regex": "if \\(checksum != m_transmit_checksum\\)\\n",
+        "count": 3,
+        "replace": "x360_net_logf(\"chunked parameter %08lx: change request %s (checksum %08lx, expected %08lx)\", (unsigned long)this, checksum == m_transmit_checksum ? \"matches\" : \"MISMATCH\", checksum, m_transmit_checksum);\n            if (checksum != m_transmit_checksum)\n"
+      },
+      {
+        "regex": "success = decode_update\\(&packet, &decoded_data\\);\\n",
+        "count": 3,
+        "replace": "success = decode_update(&packet, &decoded_data);\n                x360_net_logf(\"chunked parameter %08lx: update decoded: %s\", (unsigned long)this, success ? \"ok\" : \"FAILED\");\n"
+      },
+      {
+        "find": "            result = parameter->handle_update(&update, parameter_size);\n",
+        "count": 1,
+        "replace": "            result = parameter->handle_update(&update, parameter_size);\n            x360_net_logf(\"parameter %lu (%ld bytes): update %s\", index, parameter_size, result ? \"ok\" : \"FAILED\");\n"
+      },
+      {
+        "find": "    if (m_session->compare_session_id(&update->session_id) && !m_session->is_host() && update->updated_parameters)\n    {\n",
+        "count": 1,
+        "replace": "    x360_net_logf(\"parameters update: session %s, host %d, updated %08lx%08lx, cleared %08lx%08lx, initial %d\",\n        m_session->compare_session_id(&update->session_id) ? \"ours\" : \"OTHER\", (int)m_session->is_host(),\n        (unsigned long)(update->updated_parameters >> 32), (unsigned long)update->updated_parameters,\n        (unsigned long)(update->cleared_parameters >> 32), (unsigned long)update->cleared_parameters, (int)update->initial_update);\n    if (m_session->compare_session_id(&update->session_id) && !m_session->is_host() && update->updated_parameters)\n    {\n"
+      },
+      {
+        "find": "// @address 0x3f66f8 network_session_parameters_decode_update_message\n",
+        "count": 1,
+        "replace": "#if defined(_XBOX) && !defined(__clang__)\n#define X360_WIRE64(value) _byteswap_uint64(value)  // x360: the PC's little-endian order on the wire\n#else\n#define X360_WIRE64(value) (value)\n#endif\n// @address 0x3f66f8 network_session_parameters_decode_update_message\n"
+      },
+      {
+        "find": " bitstream->read_raw_data(\"cleared-parameters\", &update_message->cleared_parameters, 64);\n",
+        "count": 1,
+        "replace": " bitstream->read_raw_data(\"cleared-parameters\", &update_message->cleared_parameters, 64);\n update_message->cleared_parameters = X360_WIRE64(update_message->cleared_parameters);\n"
+      },
+      {
+        "find": " bitstream->read_raw_data(\"updated-parameters\", &update_message->updated_parameters, 64);\n",
+        "count": 1,
+        "replace": " bitstream->read_raw_data(\"updated-parameters\", &update_message->updated_parameters, 64);\n update_message->updated_parameters = X360_WIRE64(update_message->updated_parameters);\n"
+      },
+      {
+        "find": " stream->read_raw_data(\"change-request-parameters\", &request->parameter_flags,64);\n",
+        "count": 1,
+        "replace": " stream->read_raw_data(\"change-request-parameters\", &request->parameter_flags,64);\n request->parameter_flags = X360_WIRE64(request->parameter_flags);\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/network_session_membership.cpp",
+    "why": "Diagnostics (System Link with the PC build: the joining side drops the host's membership update and re-hosts on its own): each update logs whether it applied, the local and host peers, and its checksum against the host's. Cross-play: the membership checksum is computed over the PC's little-endian image of the shared membership (x360_membership_pc_words), or a PC host's updates were dropped by the console client and the other way round.",
+    "edits": [
+      {
+        "find": "bool c_network_session_membership::handle_membership_update(const s_network_message_membership_update * message)\n{\n",
+        "count": 1,
+        "replace": "extern \"C\" void x360_net_logf(const char *format, ...);\nbool c_network_session_membership::handle_membership_update(const s_network_message_membership_update * message)\n{\n"
+      },
+      {
+        "find": "    if (failure) {\n        reset_membership();\n        m_current_membership.host_peer_index = 0;\n",
+        "count": 1,
+        "replace": "    x360_net_logf(\"membership update %ld (incremental %ld, %ld peers, %ld players): %s; local peer %ld valid %d, host peer %ld valid %d, \"\n        \"checksum %08lx, the host's %08lx\", message->update_number, message->incremental_update_number,\n        message->peer_count, message->player_count, failure ? \"FAILED\" : \"applied\", m_local_peer_index,\n        m_local_peer_index != -1 && is_peer_valid(m_local_peer_index), m_current_membership.host_peer_index,\n        m_current_membership.host_peer_index != -1 && is_peer_valid(m_current_membership.host_peer_index),\n        fast_checksum(-1, (const s_network_session_shared_membership *)&m_current_membership.update_number), message->checksum);\n    if (failure) {\n        reset_membership();\n        m_current_membership.host_peer_index = 0;\n"
+      },
+      {
+        "find": "template <class T> unsigned long fast_checksum(unsigned long checksum, const T *data)\n{\n",
+        "count": 1,
+        "replace": "// x360 (cross-play with the PC builds): the membership checksum (fast_checksum) reads the shared membership as native\n// 32-bit words, and the host sends it with each membership update; the client recomputes it over its copy and drops\n// the update when they differ (then disbands and hosts on its own: \"map unavailable\", blank lobby). A PC's words are\n// little-endian. The console checksums the bytes a PC would hold: every field the update carries as a value is put in\n// little-endian order, the fields it carries as raw bytes (secure addresses, nonces, player identifiers, XUIDs, the\n// bandwidth estimate and the two addresses apply_peer_properties_update stores in the bandwidth fields) stay as they\n// are, and each word is then swapped so the native reads below see what a PC's reads see. Offsets: the XDK\n// compiler's /d1reportAllClassLayout for s_network_session_shared_membership (0x2530), peer (0x118), player (0x138).\n#if defined(_XBOX) && !defined(__clang__)\nstatic void x360_le(unsigned char *p, unsigned size, unsigned count)\n{\n    for (unsigned i = 0; i < count; i++, p += size) {\n        for (unsigned a = 0, b = size - 1; a < b; a++, b--) {\n            unsigned char t = p[a];\n            p[a] = p[b];\n            p[b] = t;\n        }\n    }\n}\n\nstatic void x360_peer_le(unsigned char *p)\n{\n    x360_le(p + 36, 4, 3);           // connection_state, peer_version, join_start_time (0..35: secure address, raw)\n    unsigned char *q = p + 48;       // properties\n    x360_le(q + 0, 2, 48);           // name[16], session_name[32]\n    x360_le(q + 96, 4, 4);           // map_content_mask, map_id, map_status, map_progress (112: id, raw)\n    x360_le(q + 120, 4, 2);          // hopper_identifier, hopper_error (132, 136: addresses, raw)\n    x360_le(q + 144, 4, 4);          // nat_type, connection_quality, connectivity_badness, host_badness\n    x360_le(q + 160, 2, 2);          // connectivity masks\n    x360_le(q + 164, 4, 3);          // latencies\n    x360_le(q + 176, 4, 4);          // language, determinism versions, status flags (240..255: nonces, raw)\n    x360_le(p + 256, 4, 5);          // player_count, user_player_indices\n}\n\nstatic void x360_player_le(unsigned char *p)\n{\n    x360_le(p + 0, 4, 1);            // desired_configuration_version (4..11: identifier, raw)\n    x360_le(p + 12, 4, 3);           // peer_index, peer_user_index, player_sequence_number\n    x360_le(p + 28, 4, 1);           // controller_index\n    unsigned char *c = p + 32;       // configuration, from the client\n    x360_le(c + 0, 2, 16);           // name\n    x360_le(c + 44, 2, 1);           // appearance: emblem pad\n    x360_le(c + 54, 2, 4);           // appearance: service tag (64..71: xuid, raw)\n    x360_le(c + 84, 4, 6);           // bungienet user, gamer region and zone, cheat and player flags, repeated play\n    x360_le(c + 116, 4, 3);          // global statistics\n    x360_le(c + 132, 4, 10);         // displayed statistics\n    x360_le(c + 174, 2, 1);          // hopper statistics: hopper identifier\n    x360_le(c + 176, 4, 6);          // hopper statistics: mu, sigma, old skill, games played, completed, won\n    unsigned char *h = c + 200;      // configuration, from the host\n    x360_le(h + 0, 2, 16);           // name\n    x360_le(h + 32, 4, 2);           // team, user team\n    x360_le(h + 44, 4, 3);           // experience, rank, grade\n    x360_le(h + 60, 4, 3);           // hopper skill, skill display, weight\n    x360_le(p + 304, 4, 1);          // voice_settings\n}\n\nstatic const unsigned char *x360_membership_pc_words(unsigned char *image, const void *membership, unsigned size)\n{\n    memcpy(image, membership, size);\n    if (size == 0x2530) {\n        x360_le(image + 0, 4, 5);    // update number .. public slot count (20, 21: bools)\n        x360_le(image + 24, 4, 2);   // peer count, valid peer mask\n        for (int i = 0; i < 16; i++)\n            x360_peer_le(image + 32 + i * 0x118);\n        x360_le(image + 4512, 4, 2); // player count, valid player mask\n        for (int i = 0; i < 16; i++)\n            x360_player_le(image + 4520 + i * 0x138);\n        x360_le(image + 9512, 4, 1); // player sequence number\n    }\n    x360_le(image, 4, size / 4);     // the words as a little-endian machine reads them\n    return image;\n}\n#endif\n\ntemplate <class T> unsigned long fast_checksum(unsigned long checksum, const T *data)\n{\n"
+      },
+      {
+        "find": "    const unsigned long *words = reinterpret_cast<const unsigned long *>(data);\n",
+        "count": 1,
+        "replace": "    const unsigned long *words = reinterpret_cast<const unsigned long *>(data);\n#if defined(_XBOX) && !defined(__clang__)\n    static unsigned char x360_image[(sizeof(T) + 3) & ~3u];\n    words = reinterpret_cast<const unsigned long *>(x360_membership_pc_words(x360_image, data, sizeof(T)));\n#endif\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/network_messages_session_parameters.cpp",
+    "why": "Cross-play: the parameter masks (cleared, updated, change-request) travel as raw 64-bit memory; the console sends and reads them in the PC's little-endian order, or it applied the wrong parameters to the wrong data and left the session (2026-11-29, in the PC's lobby with the map unavailable).",
+    "edits": [
+      {
+        "find": "#include \"networking/session/network_session_parameter_type_collection.h\"\n",
+        "count": 1,
+        "replace": "#include \"networking/session/network_session_parameter_type_collection.h\"\n#if defined(_XBOX) && !defined(__clang__)\n#define X360_WIRE64(value) _byteswap_uint64(value)  // x360: the PC's little-endian order on the wire\n#else\n#define X360_WIRE64(value) (value)\n#endif\n"
+      },
+      {
+        "find": "    packet->write_raw_data(\"cleared-parameters\", &message->cleared_parameters, 64);\n",
+        "count": 1,
+        "replace": "    {\n        unsigned __int64 wire = X360_WIRE64(message->cleared_parameters);\n        packet->write_raw_data(\"cleared-parameters\", &wire, 64);\n    }\n"
+      },
+      {
+        "find": "    packet->write_raw_data(\"updated-parameters\", &message->updated_parameters, 64);\n",
+        "count": 1,
+        "replace": "    {\n        unsigned __int64 wire = X360_WIRE64(message->updated_parameters);\n        packet->write_raw_data(\"updated-parameters\", &wire, 64);\n    }\n"
+      },
+      {
+        "find": "    packet->write_raw_data(\"change-request-parameters\", &message->parameter_flags, 64);\n",
+        "count": 1,
+        "replace": "    {\n        unsigned __int64 wire = X360_WIRE64(message->parameter_flags);\n        packet->write_raw_data(\"change-request-parameters\", &wire, 64);\n    }\n"
+      }
+    ]
   }
 ]

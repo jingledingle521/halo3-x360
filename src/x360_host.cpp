@@ -593,6 +593,22 @@ extern "C" LONG x360_crash_filter(DWORD code, EXCEPTION_POINTERS *info)
 // main_halt_and_display_errors (main.cpp, unit-edits.json) calls this first: the game is about to show its "disc
 // unreadable" screen, which about ten different failures lead to (a tag resource page, the font cache, game state,
 // ...). Logs who called it, the call chain and the free memory, so the PC can tell which (tools/loadwatch.py).
+// Networking diagnostics from game units (unit-edits.json): "x360 net: ..." lines, the first 3000 of a run.
+extern "C" void x360_net_logf(const char *format, ...)
+{
+    static volatile LONG s_count;
+    if (InterlockedIncrement(&s_count) > 3000)
+        return;
+    char text[320];
+    int length = sprintf_s(text, sizeof(text), "x360 net: ");
+    va_list arguments;
+    va_start(arguments, format);
+    vsprintf_s(text + length, sizeof(text) - length - 2, format, arguments);
+    va_end(arguments);
+    strcat_s(text, sizeof(text), "\n");
+    host_log(text);
+}
+
 extern "C" VOID NTAPI RtlCaptureContext(PCONTEXT context);   // xboxkrnl; not declared by the XDK's headers
 
 extern "C" void x360_report_halt(void *caller)
