@@ -308,10 +308,28 @@ extern "C" void lan_host_thread_join(void)
 
 // ---- other host functions the transport reaches -----------------------------------------------------------------
 
-// Random bytes for key material and the console's identity, from the system's generator.
+// Random bytes for key material, session ids and the console's identity, from the system's generator. Xenia's
+// XeCryptRandom fills the buffer with 0xFD (seen 2026-12-07: session id 8dfdfdfdfdfdfdfd), so every emulated console
+// would make the same ids and keys; the bytes are also mixed with the clock and a counter through a 64-bit mixer
+// (splitmix64). On a console the system's bytes are random already and the mixing changes nothing that matters.
 extern "C" int port_host_random(void *buffer, unsigned long size)
 {
     XeCryptRandom((BYTE *)buffer, size);
+    static LONG s_calls;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    unsigned long long state = (unsigned long long)now.QuadPart ^ ((unsigned long long)GetTickCount() << 32) ^
+        ((unsigned long long)(unsigned long)InterlockedIncrement(&s_calls) * 0x9e3779b97f4a7c15ull);
+    BYTE *bytes = (BYTE *)buffer;
+    for (unsigned long i = 0; i < size; i += 8) {
+        state += 0x9e3779b97f4a7c15ull;
+        unsigned long long z = state;
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+        z ^= z >> 31;
+        for (unsigned long j = 0; j < 8 && i + j < size; j++)
+            bytes[i + j] ^= (BYTE)(z >> (8 * j));
+    }
     return 1;
 }
 

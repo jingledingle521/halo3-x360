@@ -38,7 +38,7 @@ PC's protocol, byte for byte.
 - Matchmaking lobby: playlists and title files from the service's title servers, population and players online,
   and each player's skill and experience from the service's stats.
 - Game invites through upstream's invite client (the console polls for them while signed in).
-- Still to come: online sessions (`XSession*`) on SlopBox Live, so a matchmaking search can start a game.
+- Online sessions: matchmaking searches and hosts on SlopBox Live (a match against a PC is next to try).
 - The game never contacts Microsoft's Xbox Live: its service lookups are refused and Microsoft's names are never
   resolved.
 

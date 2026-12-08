@@ -145,6 +145,23 @@ server). Five pieces, all in Xenia only:
   close and error on that socket (`x360: live: title server <socket> ...`), and the lobby's start status and
   `e_session_game_start_error` when they change (`x360: live: lobby start status 7, error 3`).
 
-Next: Start Matchmaking counts down to 0 and stays there. The search's `XSessionCreate` goes to the system's Live
-library. The sessions (`XSessionCreate`, search, join, arbitration) from SlopBox Live are the rest of step 3, as the
-PC's `xlive_offline.cpp` does them with live.c.
+### Sessions (later the same day)
+
+Start Matchmaking now searches on SlopBox Live (Xenia): the console creates its session on the server
+(`POST /xlive/v1/titles/4D5307E6/sessions -> 201`), joins and updates it, shows "Looking for Players" as host, and
+searches every few seconds (0 games found while nobody else was searching).
+
+- `src/x360_live_sessions.cpp`: the 13 session calls Halo 3 makes (create, delete, start, end, modify, join and leave
+  remote, migrate host, details, arbitration, write stats, search and search by id), for a player signed in to SlopBox
+  Live, on live.c's `port_live_session_*` as the PC's `xlive_offline.cpp` does it: the table changes at once, the
+  server calls run in order on live.c's worker, an XOVERLAPPED completes when the server answers. With no SlopBox Live
+  sign-in, or for a handle the system made, the system's own call runs. (System Link does not use XSession.)
+- `shim/x360_xsession.h`, forced into the five units that make those calls (`unit-flags.txt`), renames each
+  `XSession*` to its `x360_` version, so the XDK's own declarations declare ours.
+- The host address the server gets is upstream `xnet.c`'s XNADDR, already in the PC's byte order, so PCs can read it.
+- Xenia's `XeCryptRandom` fills its buffer with 0xFD: every emulated console made session id `8dfdfdfdfdfdfdfd`.
+  `port_host_random` (`src/x360_lan.cpp`) now mixes in the clock and a counter (splitmix64).
+
+Next: a match against a PC. Start a Lone Wolves search on the PC while the console searches (or the reverse); one
+should find the other's session, join through live.c's punching and relay, and start the game. Not yet tried, and
+not yet run on a real console.

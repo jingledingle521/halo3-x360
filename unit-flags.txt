@@ -4,3 +4,8 @@ tu/blamlibxbox/cache_file_tag_resource_runtime.cpp|/FIx360_prelude.h /FIx360_che
 tu/networkinglibxbox/network_http_request_cache.cpp|/FIx360_prelude.h
 tu/interfacelibxbox/c_controller.cpp|/FIx360_prelude.h
 tu/interfacelibxbox/user_interface_messages.cpp|/FIx360_prelude.h
+tu/networkinglibxbox/network_managed_session.cpp|/FIx360_xsession.h
+tu/networkinglibxbox/online_arbitration_xenon.cpp|/FIx360_xsession.h
+tu/networkinglibxbox/online_session_search_xenon.cpp|/FIx360_xsession.h
+tu/networkinglibxbox/online_session_xenon.cpp|/FIx360_xsession.h
+tu/networkinglibxbox/online_statistics_xenon.cpp|/FIx360_xsession.h
