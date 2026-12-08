@@ -10,6 +10,8 @@ network or the same online service, with no Xbox Live involved.
 > **Status:** the game runs in Xenia (menus, campaign and multiplayer maps, System Link with the PC build, SlopBox
 > Live sign-in and the matchmaking lobby). Real-console runs are in progress. See [docs/RUNNING.md](docs/RUNNING.md)
 > and [docs/STATUS.md](docs/STATUS.md) for exactly what has been seen where.
+>
+> **Installing on a console:** [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Cross-play with the PC
 
@@ -52,7 +54,8 @@ PC's protocol, byte for byte.
 - The port menu (from the main menu) for online sign-in and the build's options; settings in `halo3_x360.ini`.
 - Sound through the console's own audio path, Bink video, and the PC port's replacement libraries where the
   original middleware is missing.
-- An installer XEX (`installer/`) that sets the game up on the console.
+- An installer XEX (`installer/`) that sets the game up on the console from your own copy, and imports the
+  multiplayer expansion maps from the Halo 3: ODST multiplayer disc. **How to install: [docs/INSTALL.md](docs/INSTALL.md).**
 
 ### The build
 - **An overlay, never a fork.** `upstream/` is a pinned submodule and nothing in it is edited. Console changes are

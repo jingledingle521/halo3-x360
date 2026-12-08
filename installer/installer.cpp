@@ -44,8 +44,10 @@ static char k_install_dir[MAX_PATH] = "hdd:\\Games\\Halo 3 Open Source";   // se
 static char g_install_launch[MAX_PATH];
 static const char *k_default_ini =
     "# Halo 3 Open Source settings: one NAME=value per line.\r\n"
-    "# The console's memory does not yet fit the audio engine: sound is off until a later release.\r\n"
-    "HALO3_NO_SOUND=1\r\n";
+    "# Sound is on. To turn it off: HALO3_NO_SOUND=1\r\n"
+    "# Online play on SlopBox Live (https://slopboxlive.com): sign in from the port menu (Back). To turn it off, put a #\r\n"
+    "# at the start of the next line.\r\n"
+    "HALO3_LIVE_SERVER=https://slopboxlive.com\r\n";
 
 // ---- drives ----------------------------------------------------------------------------------------------------
 struct s_ansi_string { USHORT length, maximum_length; const char *buffer; };
@@ -64,7 +66,25 @@ struct s_source {
     char header[MAX_PATH];   // Games on Demand: the package's header file ("" for a folder or the disc)
     char label[110];
     int maps;
+    bool expansion;          // a source of the expansion maps (Halo 3: ODST Disc 2), not of the game
 };
+
+// ---- the multiplayer expansion maps --------------------------------------------------------------------------------
+// The Heroic, Legendary, Cold Storage, Mythic and Mythic II map packs, all 13 on Halo 3: ODST's second disc ("Halo 3
+// Mythic", a Halo 3 build) as loose files: maps\<map>.map, maps\info\<map>.mapinfo, maps\images\<image>*.blf. They
+// are imported flat into <install>\dlc\h3dlc\, which the game lists and mounts as a map pack (src/x360_dlc.cpp).
+static const struct { const char *map, *image, *title; } k_expansion_maps[] = {
+    {"armory", "dlc_armory", "Rat's Nest"},       {"bunkerworld", "dlc_bunkerworld", "Standoff"},
+    {"warehouse", "dlc_warehouse", "Foundry"},    {"ghosttown", "dlc_ghost_town", "Ghost Town"},
+    {"lockout", "dlc_lockout", "Blackout"},       {"sidewinder", "dlc_sidewinder", "Avalanche"},
+    {"chillout", "dlc_chillout", "Cold Storage"}, {"descent", "dlc_descent", "Assembly"},
+    {"sandbox", "dlc_sandbox", "Sandbox"},        {"spacecamp", "dlc_space_camp", "Orbital"},
+    {"docks", "dlc_docks", "Longshore"},          {"fortress", "dlc_citadel", "Citadel"},
+    {"midship", "dlc_midship", "Heretic"},
+};
+static const int k_expansion_count = sizeof(k_expansion_maps) / sizeof(k_expansion_maps[0]);
+static const char *const k_image_suffixes[] = {".blf", "_sm.blf", "_variant.blf", "_clip.blf", "_film.blf"};
+static const char *k_expansion_pack = "h3dlc";
 static volatile e_state g_state = _scanning;
 static s_source g_sources[16];
 static int g_source_count;
@@ -169,6 +189,61 @@ static bool god_count_map(void *user, const char *name, unsigned, unsigned, bool
     return true;
 }
 
+static bool is_expansion_map_file(const char *name)
+{
+    for (int i = 0; i < k_expansion_count; ++i) {
+        char file[64];
+        sprintf_s(file, sizeof(file), "%s.map", k_expansion_maps[i].map);
+        if (_stricmp(name, file) == 0)
+            return true;
+    }
+    return false;
+}
+
+static bool god_count_expansion_map(void *user, const char *name, unsigned, unsigned, bool is_dir)
+{
+    if (!is_dir && is_expansion_map_file(name))
+        ++*(int *)user;
+    return true;
+}
+
+// The entry `name` in the package directory at (sector, size), or false.
+static bool god_lookup(unsigned sector, unsigned size, const char *name, unsigned *found_sector, unsigned *found_size)
+{
+    s_god_find f = {name, 0, 0, false};
+    god_walk(&g_god, sector, size, god_find_entry, &f);
+    *found_sector = f.sector;
+    *found_size = f.size;
+    return f.found;
+}
+
+// How many of the expansion maps a folder holds (its .map and .mapinfo both there).
+static int count_expansion_maps(const char *dir)
+{
+    int n = 0;
+    for (int i = 0; i < k_expansion_count; ++i) {
+        char map[MAX_PATH], info[MAX_PATH];
+        sprintf_s(map, sizeof(map), "%s\\maps\\%s.map", dir, k_expansion_maps[i].map);
+        sprintf_s(info, sizeof(info), "%s\\maps\\info\\%s.mapinfo", dir, k_expansion_maps[i].map);
+        if (file_exists(map) && file_exists(info))
+            ++n;
+    }
+    return n;
+}
+
+static void add_expansion_source(const char *path, const char *header, const char *where, int maps)
+{
+    if (g_source_count >= 16 || maps == 0)
+        return;
+    s_source &s = g_sources[g_source_count++];
+    strcpy_s(s.path, sizeof(s.path), path);
+    strcpy_s(s.header, sizeof(s.header), header);
+    s.maps = maps;
+    s.expansion = true;
+    sprintf_s(s.label, sizeof(s.label), "Expansion maps: %s%s  (%s, %d of %d)", header[0] ? "Games on Demand " : "",
+              path, where, maps, k_expansion_count);
+}
+
 // The package header's identity (title, version, media id at 0x354..0x363) is the retail release's.
 static bool god_header_is_retail_halo3(const char *header)
 {
@@ -194,15 +269,21 @@ static void consider_god(const char *title_dir, const char *where)
             continue;
         char header[MAX_PATH];
         sprintf_s(header, sizeof(header), "%s\\00007000\\%s", title_dir, fd.cFileName);
-        if (!god_header_is_retail_halo3(header) || !god_open(&g_god, header))
+        // the retail game, or another Halo 3 package (ODST's second disc) holding the expansion maps
+        bool retail = god_header_is_retail_halo3(header);
+        if (!god_open(&g_god, header))
             continue;
         s_god_find maps = {"maps", 0, 0, false};
         god_walk(&g_god, g_god.root_sector, g_god.root_size, god_find_entry, &maps);
-        int count = 0;
-        if (maps.found)
+        int count = 0, expansion = 0;
+        if (maps.found) {
             god_walk(&g_god, maps.sector, maps.size, god_count_map, &count);
+            god_walk(&g_god, maps.sector, maps.size, god_count_expansion_map, &expansion);
+        }
         god_close(&g_god);
-        if (!maps.found)
+        if (expansion)
+            add_expansion_source(title_dir, header, where, expansion);
+        if (!maps.found || !retail || g_source_count >= 16)
             continue;
         s_source &s = g_sources[g_source_count++];
         strcpy_s(s.path, sizeof(s.path), title_dir);
@@ -224,10 +305,11 @@ static void consider(const char *dir, const char *where)
         consider_god(dir, where);
         return;
     }
+    add_expansion_source(dir, "", where, count_expansion_maps(dir));
     char xex[MAX_PATH], shared[MAX_PATH];
     sprintf_s(xex, sizeof(xex), "%s\\default.xex", dir);
     sprintf_s(shared, sizeof(shared), "%s\\maps\\shared.map", dir);
-    if (!file_exists(xex) || !file_exists(shared) || !is_retail_halo3(xex))
+    if (g_source_count >= 16 || !file_exists(xex) || !file_exists(shared) || !is_retail_halo3(xex))
         return;
     s_source &s = g_sources[g_source_count++];
     strcpy_s(s.path, sizeof(s.path), dir);
@@ -458,6 +540,20 @@ static bool check_space(ULONGLONG total)
     return true;
 }
 
+// Room for `total` more bytes on the chosen drive, and 64 MB to spare.
+static bool check_free(ULONGLONG total)
+{
+    ULARGE_INTEGER free_bytes;
+    char root[16];
+    sprintf_s(root, sizeof(root), "%s\\", k_targets[g_target].root);
+    if (GetDiskFreeSpaceExA(root, &free_bytes, 0, 0) && free_bytes.QuadPart < total + (64ull << 20)) {
+        sprintf_s(g_error, sizeof(g_error), "Not enough space on %s: %u MB needed, %u MB free", k_targets[g_target].label,
+                  (unsigned)((total >> 20) + 64), (unsigned)(free_bytes.QuadPart >> 20));
+        return false;
+    }
+    return true;
+}
+
 struct s_god_job { const char *to; int depth; bool measure; bool ok; };
 static bool god_progress(void *, unsigned bytes)
 {
@@ -547,6 +643,158 @@ static bool install_from_god(const s_source &source, const char *retail_xex)
         return false;
     }
     return true;
+}
+
+// One expansion file to import: where it is in the source, where it goes, its size.
+struct s_expansion_file {
+    char from[MAX_PATH];   // a folder source: its path
+    unsigned sector;       // a Games on Demand source: where it is in the package
+    ULONGLONG size;
+    char to[MAX_PATH];
+    bool required;         // the .map and .mapinfo; the preview images are imported when there
+};
+static s_expansion_file g_expansion_files[13 * 7];
+static int g_expansion_file_count;
+
+static void add_expansion_file(const char *from, unsigned sector, ULONGLONG size, const char *name, bool required)
+{
+    s_expansion_file &f = g_expansion_files[g_expansion_file_count++];
+    strcpy_s(f.from, sizeof(f.from), from);
+    f.sector = sector;
+    f.size = size;
+    f.required = required;
+    sprintf_s(f.to, sizeof(f.to), "%s\\dlc\\%s\\%s", k_install_dir, k_expansion_pack, name);
+}
+
+// The files of each expansion map the source holds, from a folder (or the disc).
+static void list_expansion_files_in_folder(const char *dir)
+{
+    for (int i = 0; i < k_expansion_count; ++i) {
+        char names[7][64], paths[7][MAX_PATH];
+        sprintf_s(names[0], sizeof(names[0]), "%s.map", k_expansion_maps[i].map);
+        sprintf_s(paths[0], sizeof(paths[0]), "%s\\maps\\%s", dir, names[0]);
+        sprintf_s(names[1], sizeof(names[1]), "%s.mapinfo", k_expansion_maps[i].map);
+        sprintf_s(paths[1], sizeof(paths[1]), "%s\\maps\\info\\%s", dir, names[1]);
+        for (int k = 0; k < 5; ++k) {
+            sprintf_s(names[2 + k], sizeof(names[2 + k]), "%s%s", k_expansion_maps[i].image, k_image_suffixes[k]);
+            sprintf_s(paths[2 + k], sizeof(paths[2 + k]), "%s\\maps\\images\\%s", dir, names[2 + k]);
+        }
+        WIN32_FILE_ATTRIBUTE_DATA a[2];
+        if (!GetFileAttributesExA(paths[0], GetFileExInfoStandard, &a[0]) ||
+            !GetFileAttributesExA(paths[1], GetFileExInfoStandard, &a[1]))
+            continue;
+        for (int k = 0; k < 7; ++k) {
+            WIN32_FILE_ATTRIBUTE_DATA d;
+            if (GetFileAttributesExA(paths[k], GetFileExInfoStandard, &d))
+                add_expansion_file(paths[k], 0, ((ULONGLONG)d.nFileSizeHigh << 32) | d.nFileSizeLow, names[k], k < 2);
+        }
+    }
+}
+
+// The same from a Games on Demand package (opened in g_god).
+static void list_expansion_files_in_god()
+{
+    unsigned maps_sector, maps_size, info_sector = 0, info_size = 0, images_sector = 0, images_size = 0;
+    if (!god_lookup(g_god.root_sector, g_god.root_size, "maps", &maps_sector, &maps_size))
+        return;
+    bool has_info = god_lookup(maps_sector, maps_size, "info", &info_sector, &info_size);
+    bool has_images = god_lookup(maps_sector, maps_size, "images", &images_sector, &images_size);
+    for (int i = 0; i < k_expansion_count; ++i) {
+        char map[64], info[64];
+        sprintf_s(map, sizeof(map), "%s.map", k_expansion_maps[i].map);
+        sprintf_s(info, sizeof(info), "%s.mapinfo", k_expansion_maps[i].map);
+        unsigned ms, mz, is, iz;
+        if (!has_info || !god_lookup(maps_sector, maps_size, map, &ms, &mz) ||
+            !god_lookup(info_sector, info_size, info, &is, &iz))
+            continue;
+        add_expansion_file("", ms, mz, map, true);
+        add_expansion_file("", is, iz, info, true);
+        for (int k = 0; has_images && k < 5; ++k) {
+            char image[64];
+            unsigned s, z;
+            sprintf_s(image, sizeof(image), "%s%s", k_expansion_maps[i].image, k_image_suffixes[k]);
+            if (god_lookup(images_sector, images_size, image, &s, &z))
+                add_expansion_file("", s, z, image, false);
+        }
+    }
+}
+
+// Imports the expansion maps into an installed game on the chosen drive.
+static DWORD WINAPI import_expansion(LPVOID)
+{
+    const s_source &source = g_sources[g_selected];
+    char path[MAX_PATH];
+    g_error[0] = 0;
+    g_done_bytes = g_total_bytes = 0;
+    sprintf_s(path, sizeof(path), "%s\\default.xex", k_install_dir);
+    if (!file_exists(path)) {
+        sprintf_s(g_error, sizeof(g_error), "Halo 3 Open Source is not installed on %s: install the game first",
+                  k_targets[g_target].label);
+        g_state = _failed;
+        return 0;
+    }
+    set_status("Measuring...");
+    g_expansion_file_count = 0;
+    bool god = source.header[0] != 0;
+    if (god) {
+        if (!god_open(&g_god, source.header)) {
+            fail("Could not open the Games on Demand package");
+            return 0;
+        }
+        list_expansion_files_in_god();
+    } else {
+        list_expansion_files_in_folder(source.path);
+    }
+    for (int i = 0; i < g_expansion_file_count; ++i)
+        g_total_bytes += g_expansion_files[i].size;
+    if (g_expansion_file_count == 0 || !check_free(g_total_bytes)) {
+        if (god)
+            god_close(&g_god);
+        if (!g_error[0])
+            strcpy_s(g_error, sizeof(g_error), "No expansion maps found in this copy");
+        g_state = _failed;
+        return 0;
+    }
+    sprintf_s(path, sizeof(path), "%s\\dlc", k_install_dir);
+    CreateDirectoryA(path, 0);
+    sprintf_s(path, sizeof(path), "%s\\dlc\\%s", k_install_dir, k_expansion_pack);
+    CreateDirectoryA(path, 0);
+    bool ok = true;
+    for (int i = 0; ok && i < g_expansion_file_count; ++i) {
+        const s_expansion_file &f = g_expansion_files[i];
+        const char *name = strrchr(f.to, '\\') + 1;
+        char text[128];
+        sprintf_s(text, sizeof(text), "Importing %s", name);
+        set_status(text);
+        if (!god) {
+            ok = copy_file(f.from, f.to, f.size);
+        } else {
+            WIN32_FILE_ATTRIBUTE_DATA existing;
+            if (GetFileAttributesExA(f.to, GetFileExInfoStandard, &existing) && existing.nFileSizeHigh == 0 &&
+                existing.nFileSizeLow == f.size) {
+                g_done_bytes += f.size;   // imported by an earlier, interrupted run
+                continue;
+            }
+            FILE *out = fopen(f.to, "wb");
+            ok = out && god_copy_file(&g_god, f.sector, (unsigned)f.size, out, g_copy_buffer, sizeof(g_copy_buffer),
+                                      god_progress, 0);
+            if (out)
+                fclose(out);
+            if (!ok)
+                DeleteFileA(f.to);
+        }
+        if (!ok && !g_cancel)
+            sprintf_s(g_error, sizeof(g_error), "Could not import %s", name);
+    }
+    if (god)
+        god_close(&g_god);
+    if (!ok) {
+        g_state = g_cancel ? _cancelled : _failed;
+        return 0;
+    }
+    set_status("Imported.");
+    g_state = _done;
+    return 0;
 }
 
 static DWORD WINAPI install(LPVOID)
@@ -682,6 +930,23 @@ static void draw()
         text(24, 318, "A  Install from this copy        B  Back to the dashboard", grey);
         break;
     case _confirm: {
+        if (g_sources[g_selected].expansion) {
+            char where[96];
+            sprintf_s(where, sizeof(where), "<  %s  >", k_targets[g_target].label);
+            text(24, y, "Import the multiplayer expansion maps", white);
+            text(24, y + 30, "From:", grey);
+            text(100, y + 30, g_sources[g_selected].path, white);
+            fill(16, y + 64, k_width - 32, 26, 0xFF24405E);
+            text(24, y + 66, "Into:", grey);
+            text(100, y + 66, where, white);
+            char line[96];
+            sprintf_s(line, sizeof(line), "%d of the %d expansion maps go into Games\\Halo 3 Open Source\\dlc.",
+                      g_sources[g_selected].maps, k_expansion_count);
+            text(24, y + 106, line, grey);
+            text(24, y + 130, "Install the game on that drive first. Nothing is changed in your copy.", grey);
+            text(24, 318, "A  Import      B  Back      Left/Right  Change drive", grey);
+            break;
+        }
         text(24, y, "Install Halo 3 Open Source", white);
         text(24, y + 30, "From:", grey);
         text(100, y + 30, g_sources[g_selected].path, white);
@@ -715,6 +980,17 @@ static void draw()
         break;
     }
     case _done:
+        if (g_sources[g_selected].expansion) {
+            char line[96];
+            sprintf_s(line, sizeof(line), "%d expansion maps are imported into:", g_sources[g_selected].maps);
+            text(24, y, line, white);
+            char where[MAX_PATH];
+            sprintf_s(where, sizeof(where), "%s\\dlc\\%s", k_install_dir, k_expansion_pack);
+            text(24, y + 30, where, accent);
+            text(24, y + 66, "They are in Custom Games and in the playlists that use them.", grey);
+            text(24, 318, "A  Play now        B  Back to the dashboard", grey);
+            break;
+        }
         text(24, y, "Halo 3 Open Source is installed:", white);
         text(24, y + 30, k_install_dir, accent);
         text(24, y + 66, "Aurora lists it with your games after its next scan.", grey);
@@ -789,7 +1065,10 @@ int main()
             if (pressed & XINPUT_GAMEPAD_A)
                 g_state = _confirm;
         } else if (state == _confirm) {
-            if (pressed & (XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN))
+            bool expansion = g_sources[g_selected].expansion;
+            if (expansion)
+                g_confirm_row = 1;   // only the drive to choose
+            else if (pressed & (XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN))
                 g_confirm_row ^= 1;
             if (pressed & (XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_RIGHT)) {
                 if (g_confirm_row == 0) {
@@ -808,9 +1087,10 @@ int main()
                 g_cancel = false;
                 g_done_bytes = g_total_bytes = 0;
                 g_state = _installing;
-                CreateThread(0, 0, install, 0, 0, 0);
+                CreateThread(0, 0, expansion ? import_expansion : install, 0, 0, 0);
             } else if (pressed & XINPUT_GAMEPAD_B) {
                 g_state = _choose;
+                g_confirm_row = 0;
             }
         } else if (state == _installing) {
             if (pressed & XINPUT_GAMEPAD_B)

@@ -9,3 +9,5 @@ tu/networkinglibxbox/online_arbitration_xenon.cpp|/FIx360_xsession.h
 tu/networkinglibxbox/online_session_search_xenon.cpp|/FIx360_xsession.h
 tu/networkinglibxbox/online_session_xenon.cpp|/FIx360_xsession.h
 tu/networkinglibxbox/online_statistics_xenon.cpp|/FIx360_xsession.h
+tu/blamlibxbox/content_catalogue_tasks.cpp|/FIx360_xcontent.h
+tu/blamlibxbox/content_item.cpp|/FIx360_xcontent.h
