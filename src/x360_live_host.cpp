@@ -453,6 +453,14 @@ extern "C" void live_host_sleep_ms(unsigned int ms) { Sleep(ms); }
 
 // ---- the account file ---------------------------------------------------------------------------------------
 // live.c joins its data folder (HALO3_DATA, default game:\) and the file name with '/'; the console's paths use '\'.
+//
+// The console's disk (FATX) takes file names of at most 42 characters, and live.c's per-profile account file is
+// live_account.<profile>.<16 hex digits>.json: 47 characters for "jingledingle", up to 50. A longer name failed to
+// save or load on hardware (Xenia keeps files on the PC's disk and never showed it; seen 2026-12-07). Such a name has
+// its "live_account." prefix shortened to "la.": la.jingledingle.82E6B041B1844719.json, at most 40 characters. A PC's
+// account file copied to the console goes under that name.
+
+static const unsigned int k_fatx_name_max = 42;
 
 static void console_path(const char *path, char *out, unsigned int capacity)
 {
@@ -460,6 +468,15 @@ static void console_path(const char *path, char *out, unsigned int capacity)
     for (; path[i] && i + 1 < capacity; i++)
         out[i] = path[i] == '/' ? '\\' : path[i];
     out[i] = 0;
+    char *name = strrchr(out, '\\');
+    name = name ? name + 1 : (strchr(out, ':') ? strchr(out, ':') + 1 : out);
+    static const char k_long[] = "live_account.";
+    static const char k_short[] = "la.";
+    if (strlen(name) > k_fatx_name_max && strncmp(name, k_long, sizeof(k_long) - 1) == 0) {
+        const char *rest = name + sizeof(k_long) - 1;
+        memmove(name + sizeof(k_short) - 1, rest, strlen(rest) + 1);
+        memcpy(name, k_short, sizeof(k_short) - 1);
+    }
 }
 
 extern "C" int live_host_read_file(const char *path, char *buffer, unsigned int capacity)

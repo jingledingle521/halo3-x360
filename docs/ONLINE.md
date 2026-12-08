@@ -165,3 +165,13 @@ searches every few seconds (0 games found while nobody else was searching).
 Next: a match against a PC. Start a Lone Wolves search on the PC while the console searches (or the reverse); one
 should find the other's session, join through live.c's punching and relay, and start the game. Not yet tried, and
 not yet run on a real console.
+
+### The account file on the console's disk (2026-12-07)
+
+The console's disk (FATX) takes file names of at most 42 characters. live.c's per-profile account file is
+`live_account.<profile>.<16 hex>.json` (47 characters for "jingledingle"), so on hardware it could never be saved or
+read; Xenia keeps files on the PC's disk and never showed it. `console_path` (`src/x360_live_host.cpp`) shortens such a
+name's `live_account.` prefix to `la.`: `la.jingledingle.82E6B041B1844719.json`. To use a PC's SlopBox Live account on
+the console, copy the PC's `%LOCALAPPDATA%\halo3\live_account.<profile>.<hex>.json` to the game folder under the `la.`
+name (the hex is the same when the console profile has the same name and the server is the same). One account can
+only be signed in on one machine at a time.
