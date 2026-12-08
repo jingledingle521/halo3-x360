@@ -197,7 +197,7 @@
   },
   {
     "unit": "port/sdk/online/lan.c",
-    "why": "C99 compound literals; the file is compiled as C++03 here. Also: 16 sockets x 64 queued datagrams x 1264 bytes is 1.3 MB of receive queues; the console has only a few megabytes outside the game's fixed 444 MB block (found on hardware: the rasterizer could not allocate a 164 KB vertex buffer). 16 queued datagrams per socket. LAN_SOCKET_LIMIT 16 -> 6 (console memory, docs/MEMORY.md): Halo 3 opens two sockets. Diagnostics (HALO3_LAN_LOG): the first 40 frames the console hears and its first 10 broadcasts are logged (the PC did not see a console-hosted game, 2026-11-29). Cross-play byte order (2026-11-29, console with the PC build v0.8.14): XNADDR fields and the VDP size are kept little-endian, the PC's representation, because both travel as raw memory (a PC host refused the console's join as address-invalid; the console dropped the PC's VDP).",
+    "why": "C99 compound literals; the file is compiled as C++03 here. Also: 16 sockets x 64 queued datagrams x 1264 bytes is 1.3 MB of receive queues; the console has only a few megabytes outside the game's fixed 444 MB block (found on hardware: the rasterizer could not allocate a 164 KB vertex buffer). 16 queued datagrams per socket. LAN_SOCKET_LIMIT 16 -> 6 (console memory, docs/MEMORY.md): Halo 3 opens two sockets. Diagnostics (HALO3_LAN_LOG): the first 40 frames the console hears and its first 10 broadcasts are logged (the PC did not see a console-hosted game, 2026-11-29). Cross-play byte order (2026-11-29, console with the PC build v0.8.14): XNADDR fields and the VDP size are kept little-endian, the PC's representation, because both travel as raw memory (a PC host refused the console's join as address-invalid; the console dropped the PC's VDP). port_lan_migrate_key (v0.10.1): the void * arguments to key_find cast for C++.",
     "edits": [
       {
         "regex": "[(]port_lan_address[)]\\s*[{]\\s*([^{};\\n]*?)\\s*[}]",
@@ -248,6 +248,11 @@
         "find": "                int sent_frame = frame_send_peer(kind, s->port, to.port, peer->kid, data, (u32)size, peer->xnaddr, now);\n",
         "count": 1,
         "replace": "                const void *wire_data = data;\n                u8 x360_vdp_out[PORT_LAN_MAX_DATAGRAM];\n                if (kind == LAN_KIND_VDP) { // x360: the size little-endian on the wire\n                    copy(x360_vdp_out, data, (u32)size);\n                    x360_vdp_swap(x360_vdp_out);\n                    wire_data = x360_vdp_out;\n                }\n                int sent_frame = frame_send_peer(kind, s->port, to.port, peer->kid, wire_data, (u32)size, peer->xnaddr, now);\n"
+      },
+      {
+        "find": "        lan_key *old = key_find(old_kid);\n        lan_key *next = key_find(new_kid);\n",
+        "count": 1,
+        "replace": "        lan_key *old = key_find((const u8 *)old_kid);\n        lan_key *next = key_find((const u8 *)new_kid);\n"
       }
     ]
   },
@@ -1216,17 +1221,6 @@
     ]
   },
   {
-    "unit": "tu/graphicslibxbox/rasterizer_text.cpp",
-    "why": "C++11 syntax from upstream 3363fe1 (brace initialization, a default member initializer) written for C++03.",
-    "edits": [
-      {
-        "find": "            entry.bounds = {};\n",
-        "count": 1,
-        "replace": "            memset(&entry.bounds, 0, sizeof(entry.bounds));\n"
-      }
-    ]
-  },
-  {
     "unit": "tu/graphicslibxbox/particle_block.cpp",
     "why": "The console branch (this unit keeps its console branches: console-branches.txt) names g_particle_render_model_vertex_shader by its retail address 0x827be900 (upstream 3363fe1); the global itself instead, or the link copies the whole retail .data to resolve that one address (690 KB, about 240 stubs for the retail functions it points to). The same for k_particle_default_gpu_variant, the shader of every particle without a model: its retail contents (gen's fill) name g_particle_render_vertex_shader by its retail address 0x827be8a8, which without the retail .data copy is other data; the render thread then searched a garbage constant table forever (a frozen picture). And g_gpu_particle_default_constants: the console branch names retail .rdata 0x820249f4, which the link gives zeroed storage; the portable branch has its values ({NaN, 0, 0, NaN}).",
     "edits": [
@@ -1269,13 +1263,270 @@
     ]
   },
   {
-    "unit": "tu/networkinglibxbox/simulation_game_projectiles.cpp",
-    "why": "c_simulation_vehicle_entity_definition::create_object reserves 0x180 bytes for an object_placement_data (0x184) that object_placement_data_new memsets whole: 4 bytes past the local are zeroed. On the PC build that is the caller's saved rbx, and every client crashes creating a host's vehicle (Sandtrap, 2026-11-30); the console build reserves the full size.",
+    "unit": "port/sdk/online/live.c",
+    "why": "C99 compound literals and an enum-first aggregate zeroed with { 0 }, written for the XDK's C++03 (live.c is compiled as C++: docs/ONLINE.md step 1).",
     "edits": [
       {
-        "find": "    char pad15c[0x180 - 0x15c];\n};\n  // match: 0x4353b8: the 0x180-byte placement prefix is reserved on the stack.\n",
+        "find": "            return (live_connection){ LIVE_HOST_NO_SOCKET, 0 };\n",
         "count": 1,
-        "replace": "    char pad15c[0x184 - 0x15c]; // x360: the whole object_placement_data (0x184), which object_placement_data_new clears\n};\n  // match: 0x4353b8: the 0x180-byte placement prefix is reserved on the stack.\n"
+        "replace": "            return x360_make<live_connection>(LIVE_HOST_NO_SOCKET, (live_host_tls *)0);\n"
+      },
+      {
+        "find": "attempt == 0 ? idle_take() : (live_connection){ LIVE_HOST_NO_SOCKET, 0 };\n",
+        "count": 1,
+        "replace": "attempt == 0 ? idle_take() : x360_make<live_connection>(LIVE_HOST_NO_SOCKET, (live_host_tls *)0);\n"
+      },
+      {
+        "find": "    port_live_auth_result result = { 0 };\n",
+        "count": 1,
+        "replace": "    port_live_auth_result result = {};\n"
+      }
+    ]
+  },
+  {
+    "unit": "port/sdk/xam/guide.c",
+    "why": "The port menu (the PC's in-game Guide, opened with Back on the console): only the pages the system Guide lacks (SlopBox Live, friends, messages and invites, lobby codes); C99 designated initializers and an enum-first aggregate zeroed with { 0 } rewritten for the XDK's C++03.",
+    "edits": [
+      {
+        "find": "} g_guide = { .interactive = -1, .trace = -1, .achievements_user = -1 };\n",
+        "count": 1,
+        "replace": "} g_guide = {};\nstatic struct x360_guide_init {\n    x360_guide_init() { g_guide.interactive = -1; g_guide.trace = -1; g_guide.achievements_user = -1; }\n} s_x360_guide_init;\n"
+      },
+      {
+        "find": "            { GUIDE_ITEM_PROFILES, 0, \"Profiles\" },\n            { GUIDE_ITEM_BLADE, GUIDE_BLADE_ACHIEVEMENTS, \"Achievements\" },\n",
+        "count": 1,
+        "replace": ""
+      },
+      {
+        "find": "            { GUIDE_ITEM_BLADE, GUIDE_BLADE_PLAYERS, \"Recent Players\" },\n",
+        "count": 1,
+        "replace": ""
+      },
+      {
+        "find": "        copy(view->title, GUIDE_LABEL, \"Guide\");\n",
+        "count": 1,
+        "replace": "        copy(view->title, GUIDE_LABEL, \"Port Menu\");\n"
+      },
+      {
+        "find": "        if (info.kind != PORT_SIGNIN_NONE) {\n",
+        "count": 1,
+        "replace": "        if (0) { // Sign Out: the system Guide's on the Xbox 360\n"
+      },
+      {
+        "find": "        {\n            guide_item *item = &items[count++];\n            item->id = GUIDE_ITEM_CLOSE_GAME;\n",
+        "count": 1,
+        "replace": "        if (0) { // Close Game: the system Guide's on the Xbox 360\n            guide_item *item = &items[count++];\n            item->id = GUIDE_ITEM_CLOSE_GAME;\n"
+      },
+      {
+        "find": "            port_live_auth_result auth = { 0 };\n",
+        "count": 1,
+        "replace": "            port_live_auth_result auth = {};\n"
+      }
+    ]
+  },
+  {
+    "unit": "port/sdk/xam/guide_ingame.c",
+    "why": "C99 designated initializers, written for the XDK's C++03 (compiled as C++ for the port menu).",
+    "edits": [
+      {
+        "find": "} g_ingame = { .wanted = -1, .hover_pane = -1, .hover_item = -1 };\n",
+        "count": 1,
+        "replace": "} g_ingame = {};\nstatic struct x360_guide_ingame_init {\n    x360_guide_ingame_init() { g_ingame.wanted = -1; g_ingame.hover_pane = -1; g_ingame.hover_item = -1; }\n} s_x360_guide_ingame_init;\n"
+      }
+    ]
+  },
+  {
+    "unit": "port/probe/extra/guide_ingame_ui.cpp",
+    "why": "C++11 forms the XDK's compiler lacks: a lambda's deduced return type and brace assignment (the port menu's renderer).",
+    "edits": [
+      {
+        "find": "static e_guide_text_mode guide_text_mode()\n{\n    static const e_guide_text_mode mode = [] {\n",
+        "count": 1,
+        "replace": "static e_guide_text_mode guide_text_mode_read()\n{\n    {\n"
+      },
+      {
+        "find": "    }();\n    return mode;\n}\n",
+        "count": 1,
+        "replace": "    }\n}\nstatic e_guide_text_mode guide_text_mode()\n{\n    static const e_guide_text_mode mode = guide_text_mode_read();\n    return mode;\n}\n"
+      },
+      {
+        "find": "        for (s_cached_icon &entry : cache) {\n",
+        "count": 1,
+        "replace": "        for (int x360_i = 0; x360_i < 96; x360_i++) {\n            s_cached_icon &entry = cache[x360_i];\n"
+      },
+      {
+        "find": "    for (s_cached_icon &entry : cache) {\n",
+        "count": 1,
+        "replace": "    for (int x360_i = 0; x360_i < 96; x360_i++) {\n        s_cached_icon &entry = cache[x360_i];\n"
+      },
+      {
+        "find": "    *glyph = {};\n",
+        "count": 1,
+        "replace": "    memset(glyph, 0, sizeof(*glyph));\n"
+      },
+      {
+        "find": "const int k_sdf_source_width = 256, k_sdf_source_height = 64; // font cache limits\n",
+        "count": 1,
+        "replace": "// Xbox 360: no HD or SDF text (no room for their 16 MB atlases), so their working buffers are cut to nothing: they\n// were 3.5 MB of static memory the console needs.\nconst int k_sdf_source_width = 1, k_sdf_source_height = 1;\n"
+      },
+      {
+        "find": "    static uint8_t coverage[4 * k_hd_max_pixel_height * k_hd_max_pixel_height];\n",
+        "count": 1,
+        "replace": "    static uint8_t coverage[4]; // Xbox 360: no HD text (k_sdf_source_width)\n"
+      },
+      {
+        "find": "const int k_hd_atlas_entries = 2048;\n",
+        "count": 1,
+        "replace": "const int k_hd_atlas_entries = 1; // Xbox 360: no HD text (k_sdf_source_width)\n"
+      },
+      {
+        "find": "        character = { code, 0.0f, NULL };\n",
+        "count": 1,
+        "replace": "        character.code = code;\n        character.advance = 0.0f;\n        character.entry = NULL;\n"
+      },
+      {
+        "find": "extern \"C\" unsigned long g_rasterizer_resolved_surface_mask[7];\n",
+        "count": 1,
+        "replace": "extern \"C\" unsigned long g_rasterizer_resolved_surface_mask[7];\n\n// Xbox 360: the port menu's hint, \"(Back) Port Menu\", at the bottom left, under the main menu's (Start) Settings, the\n// way Halo 3's own legends name a button (src/x360_port_menu.cpp opens the menu on Back).\nextern \"C\" int x360_port_menu_hint(void);\nstatic void draw_port_menu_hint(s_frame *frame)\n{\n    wchar_t wide[GUIDE_LABEL + 2];\n    wide[0] = (wchar_t)0xe10d; // _ui_character_back_button\n    wide[1] = ' ';\n    to_wide(\"Port Menu\", wide + 2, GUIDE_LABEL, false);\n    const float width = text_width(frame, wide, k_font_body);\n    const float x0 = 86.0f, y0 = k_authored_height - 44.0f; // under the main menu's (Start) Settings\n    frame->alpha = 1.0f;\n    text(frame, wide, k_font_body, x0, y0, x0 + width + 8.0f, y0 + k_line_body + 4.0f, k_white,\n         _text_justification_left, false);\n}\n"
+      },
+      {
+        "find": "    if (!guide && !toast_shows)\n",
+        "count": 1,
+        "replace": "    const bool port_hint = drawable && !guide && x360_port_menu_hint() != 0;\n    if (!guide && !toast_shows && !port_hint)\n"
+      },
+      {
+        "find": "        draw_toast(&frame, &toast, guide ? card : NULL);\n",
+        "count": 1,
+        "replace": "        draw_toast(&frame, &toast, guide ? card : NULL);\n    if (port_hint)\n        draw_port_menu_hint(&frame);\n"
+      }
+    ]
+  },
+  {
+    "unit": "port/sdk/online/invite.c",
+    "why": "A C99 designated initializer, written for the XDK's C++03 (lobby codes and invites for the port menu).",
+    "edits": [
+      {
+        "find": "} g_invite = { .trace = -1 };\n",
+        "count": 1,
+        "replace": "} g_invite = {};\nstatic struct x360_invite_init {\n    x360_invite_init() { g_invite.trace = -1; }\n} s_x360_invite_init;\n"
+      }
+    ]
+  },
+  {
+    "unit": "port/sdk/input/kbm_bindings.c",
+    "why": "C99 array designators (in the actions' own order, so dropping them keeps every row in place), for the XDK's C++03.",
+    "edits": [
+      {
+        "regex": "^    \\[PORT_KBM_[A-Z_]+\\] = ",
+        "count": 24,
+        "replace": "    "
+      }
+    ]
+  },
+  {
+    "unit": "tu/blamlibxbox/input_xinput.cpp",
+    "why": "The port menu takes the controllers while it shows and opens on Back in the menus (src/x360_port_menu.cpp).",
+    "edits": [
+      {
+        "find": "// @address 0x803e0 ?input_xinput_update_gamepad@@YA_NKKPAUgamepad_state@@PAUdebug_gamepad_data@@@Z\n",
+        "count": 1,
+        "replace": "extern \"C\" void x360_port_menu_input(unsigned long user, unsigned long status, s_xinput_state *input);\n// @address 0x803e0 ?input_xinput_update_gamepad@@YA_NKKPAUgamepad_state@@PAUdebug_gamepad_data@@@Z\n"
+      },
+      {
+        "find": "    unsigned long status = XInputGetState(user_index, &input);\n",
+        "count": 1,
+        "replace": "    unsigned long status = XInputGetState(user_index, &input);\n    x360_port_menu_input(user_index, status, &input);\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/interfacelibxbox/gui_custom_bitmap_widget.cpp",
+    "why": "C++11 constexpr from upstream v0.10.0 (the HD map-banner switch) written for C++03.",
+    "edits": [
+      {
+        "find": "constexpr int k_widget_hd_cap = 64;",
+        "count": 1,
+        "replace": "const int k_widget_hd_cap = 64;"
+      }
+    ]
+  },
+  {
+    "unit": "tu/interfacelibxbox/user_interface_messages.cpp",
+    "why": "SlopBox Live: the game counts itself connected to Live only on the system's XN_LIVE_CONNECTIONCHANGED notice, which an offline profile never gets. Each pass over the notifications also asks x360_live_connection_event (src/x360_live_identity.cpp) and hands the same online connected / disconnected message on.",
+    "edits": [
+      {
+        "find": "// @address 0x70d344 XNotifyGetNext\n",
+        "count": 1,
+        "replace": "// @address 0x70d344 XNotifyGetNext\nextern \"C\" long x360_live_connection_event(void);\n"
+      },
+      {
+        "find": "        while (XNotifyGetNext(notification, 0, &id, (PULONG_PTR)&parameter))\n",
+        "count": 1,
+        "replace": "        {\n            // x360: SlopBox Live stands in for the Live connection the system never reports for an offline profile\n            // (src/x360_live_identity.cpp)\n            const long x360_live_event = x360_live_connection_event();\n            if (x360_live_event == 1)\n                network_session_interface_handle_message(_session_network_message_online_connected);\n            else if (x360_live_event == 2)\n                network_session_interface_handle_message(_session_network_message_online_disconnected);\n        }\n        while (XNotifyGetNext(notification, 0, &id, (PULONG_PTR)&parameter))\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/blamlibxbox/async_xoverlapped.cpp",
+    "why": "SlopBox Live: overlapped_get_signin_info (the game's per-user Live cache, network_update_online_users) calls XamUserGetSigninInfo directly. It calls XUserGetSigninInfo instead, which src/x360_live_identity.cpp defines: the system's answer, plus Live membership, the online XUID and the gamertag for a SlopBox Live user.",
+    "edits": [
+      {
+        "find": "    long result = XamUserGetSigninInfo(user_index, flags, signin_info);\n",
+        "count": 1,
+        "replace": "    long result = XUserGetSigninInfo(user_index, flags, (PXUSER_SIGNIN_INFO)signin_info);   // x360: SlopBox Live\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/online_lsp_xenon.cpp",
+    "why": "SlopBox Live: the title-server (LSP) search asks the system's Live library, which has no service behind it. It calls x360_title_server_create_enumerator and x360_title_server_enumerate instead (src/x360_live_identity.cpp): SlopBox Live's server list while signed in to it, the system's calls otherwise.",
+    "edits": [
+      {
+        "find": "const char *c_lsp_search_task::get_context_string() const {\n",
+        "count": 1,
+        "replace": "extern \"C\" unsigned long x360_title_server_create_enumerator(const char *, unsigned long, unsigned long *, void **);\nextern \"C\" unsigned long x360_title_server_enumerate(void *, void *, unsigned long, unsigned long *, void *);\nconst char *c_lsp_search_task::get_context_string() const {\n"
+      },
+      {
+        "find": "XTitleServerCreateEnumerator(0, 16, &buffer_size, &m_enumeration_handle);",
+        "count": 1,
+        "replace": "x360_title_server_create_enumerator(0, 16, &buffer_size, (void **)&m_enumeration_handle);   // x360: SlopBox Live"
+      },
+      {
+        "find": "error_status = XEnumerate(m_enumeration_handle, m_overlapped_results_buffer, buffer_size, 0, overlapped);",
+        "count": 1,
+        "replace": "error_status = x360_title_server_enumerate(m_enumeration_handle, m_overlapped_results_buffer, buffer_size, 0, overlapped);   // x360"
+      }
+    ]
+  },
+  {
+    "unit": "tu/interfacelibxbox/gui_screen_pregame_lobby.cpp",
+    "why": "SlopBox Live diagnostics: the lobby's start status and error are logged when they change (x360_log_start_status in src/x360_live_identity.cpp, only with HALO3_LIVE_LOG), so a lobby that cannot start says why in the log.",
+    "edits": [
+      {
+        "find": "extern \"C\" unsigned int gui_screen_pregame_lobby_get_start_label(unsigned char alternate)\n",
+        "count": 1,
+        "replace": "extern \"C\" void x360_log_start_status(unsigned int status, unsigned int error);\nextern \"C\" unsigned int gui_screen_pregame_lobby_get_start_label(unsigned char alternate)\n"
+      },
+      {
+        "find": "  countdown_culprit = network_squad_session_get_countdown_delayed_culprit();\n",
+        "count": 1,
+        "replace": "  x360_log_start_status(start_status, start_error[0]);   // x360\n  countdown_culprit = network_squad_session_get_countdown_delayed_culprit();\n"
+      }
+    ]
+  },
+  {
+    "unit": "tu/networkinglibxbox/online_statistics_xenon.cpp",
+    "why": "SlopBox Live: the leaderboard read (the lobby waits for each player's skill and experience) asks the system's Live library, which has no service behind it. It calls x360_user_read_stats instead (src/x360_live_stats.cpp): the stats from SlopBox Live while signed in to it, the system's call otherwise.",
+    "edits": [
+      {
+        "find": "unsigned long c_statistics_query_overlapped_task::start(void *overlapped)\n",
+        "count": 1,
+        "replace": "extern \"C\" unsigned long x360_user_read_stats(unsigned long, unsigned long, const unsigned __int64 *, unsigned long, const XUSER_STATS_SPEC *, unsigned long *, XUSER_STATS_READ_RESULTS *, XOVERLAPPED *);\nunsigned long c_statistics_query_overlapped_task::start(void *overlapped)\n"
+      },
+      {
+        "find": "    unsigned long result = XUserReadStats(0, m_user_count, m_user_xuids, m_query_count, m_queries,\n",
+        "count": 1,
+        "replace": "    unsigned long result = x360_user_read_stats(0, m_user_count, m_user_xuids, m_query_count, m_queries,   // x360: SlopBox Live\n"
       }
     ]
   }

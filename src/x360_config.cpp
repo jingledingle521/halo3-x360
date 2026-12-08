@@ -26,6 +26,7 @@ struct s_setting {
 // System Link over UDP is what this build is for, so it is on unless the file says HALO3_LAN=0.
 const s_setting k_defaults[] = {
     {"HALO3_LAN", "1"},
+    {"HALO3_GUIDE", "interactive"},   // the port menu (Back) is operated with the controllers
 };
 
 char g_text[k_max_file + 1];

@@ -8,6 +8,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#include <float.h>
 
 // ---- bit operations ----
 // Count of leading zero bits; undefined for 0, as the clang built-in is.
@@ -19,6 +21,12 @@
 #define __builtin_memcpy memcpy
 #define __builtin_memset memset
 #define __builtin_memmove memmove
+#define __builtin_memcmp memcmp
+#define __builtin_strcmp strcmp
+#define __builtin_offsetof(type, member) offsetof(type, member)
+#define __builtin_fabs(x) fabs(x)
+#define __builtin_isfinite(x) _finite(x)
+#define __FLT_MAX__ FLT_MAX
 
 // ---- compiler-provided type names ----
 #define __SIZE_TYPE__ size_t
@@ -62,7 +70,7 @@ template <class T, class A, class B, class C> inline T x360_make(A a, B b, C c)
 }
 #endif
 
-// ---- atomics (loads and stores up to 32 bits; exchanges and adds on 32-bit objects only) ----
+// ---- atomics (loads and stores up to 64 bits; exchanges and adds on 32-bit objects only) ----
 #ifdef __cplusplus
 extern "C" {
 long __cdecl _InterlockedCompareExchange(long volatile *destination, long exchange, long comparand);
@@ -77,17 +85,18 @@ long __cdecl _InterlockedExchangeAdd(long volatile *destination, long value);
 #define __ATOMIC_ACQ_REL 4
 #define __ATOMIC_SEQ_CST 5
 
-// A load or store of an aligned object no wider than a register is one instruction; the barriers give the ordering.
+// A load or store of an aligned object no wider than a register is one instruction (the Xenon's registers are 64-bit:
+// an aligned __int64 is one ld / std); the barriers give the ordering.
 template <class T> inline T x360_atomic_load(const volatile T *p)
 {
-    typedef char at_most_four_bytes[sizeof(T) <= 4 ? 1 : -1];
+    typedef char at_most_eight_bytes[sizeof(T) <= 8 ? 1 : -1];
     T value = *p;
     __lwsync();
     return value;
 }
 template <class T, class V> inline void x360_atomic_store(volatile T *p, V value)
 {
-    typedef char at_most_four_bytes[sizeof(T) <= 4 ? 1 : -1];
+    typedef char at_most_eight_bytes[sizeof(T) <= 8 ? 1 : -1];
     __lwsync();
     *p = (T)value;
     __sync();
@@ -105,6 +114,11 @@ template <class T, class V> inline T x360_atomic_fetch_add(volatile T *p, V valu
 {
     typedef char four_bytes[sizeof(T) == 4 ? 1 : -1];
     return (T)_InterlockedExchangeAdd((long volatile *)p, (long)value);
+}
+template <class T, class V> inline T x360_atomic_exchange(volatile T *p, V value)
+{
+    typedef char four_bytes[sizeof(T) == 4 ? 1 : -1];
+    return (T)_InterlockedExchange((long volatile *)p, (long)(T)value);
 }
 // A one-byte flag (atomic_flag): the exchange is done on the aligned word that holds it.
 inline bool x360_atomic_test_and_set(volatile void *flag)
@@ -136,7 +150,11 @@ inline void x360_atomic_clear(volatile void *flag)
 #define __atomic_compare_exchange_n(p, e, d, weak, s, f) x360_atomic_compare_exchange(p, e, d)
 #define __atomic_fetch_add(p, v, order) x360_atomic_fetch_add(p, v)
 #define __atomic_add_fetch(p, v, order) (x360_atomic_fetch_add(p, v) + (v))
+#define __atomic_exchange_n(p, v, order) x360_atomic_exchange(p, v)
 #define __atomic_thread_fence(order) __sync()   // a full barrier (PowerPC sync) for every memory order
+// Upstream's port_cpu_lwsync / port_cpu_eieio use this on x86, where only the compiler can reorder. On the Xenon the
+// hardware reorders too, so they get the real barrier.
+#define __atomic_signal_fence(order) __sync()
 #define __builtin_elementwise_sqrt(x) ((float)__fsqrts((double)(x)))   // the scalar float square root (fsqrts)
 #define __atomic_test_and_set(p, order) x360_atomic_test_and_set(p)
 #define __atomic_clear(p, order) x360_atomic_clear(p)

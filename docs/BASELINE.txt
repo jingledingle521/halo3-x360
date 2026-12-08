@@ -1,13 +1,11 @@
-upstream 26213e5
-units OK 1090
+upstream aa9831d
+units OK 1091
 units SKIP 6
-undefined 2937
-generated alias 35
-generated fill 1538
+undefined 85
+generated alias 9
+generated fill 31
 generated joined 2
-generated literal 2842
-generated pool 1
-generated stub 44
+generated stub 38
 generated thunk 6
-generated zero-unknown 7
+generated zero-unknown 5
 dropped-pointers 0

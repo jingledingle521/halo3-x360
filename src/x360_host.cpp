@@ -194,7 +194,7 @@ extern "C" int port_audio_host_open(const char *forced, unsigned channels, port_
     x360_memory_checkpoint(1001);   // the render driver client registered
     sink->name = "render driver";
     sink->channels = channels;
-    sink->exact = 0;
+    sink->feed = port_audio_padded;   // a real-time device: a full chunk each write (upstream's exact = 0 before v0.10)
     sink->write = device_write;
     sink->close = device_close;
     return 1;

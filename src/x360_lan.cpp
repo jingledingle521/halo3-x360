@@ -35,6 +35,7 @@ int NetDll_recvfrom(int caller, SOCKET s, char *buffer, int size, int flags, str
 int NetDll_select(int caller, int count, fd_set *readable, fd_set *writable, fd_set *failed, const struct timeval *timeout);
 DWORD NetDll_XNetGetTitleXnAddr(int caller, XNADDR *address);
 void XeCryptRandom(BYTE *buffer, DWORD size);
+void x360_live_autostart(void);
 }
 
 // ---- start-up -----------------------------------------------------------------------------------------------
@@ -54,6 +55,9 @@ extern "C" int lan_host_startup(void)
     sprintf_s(text, sizeof(text), "x360: network start-up: XNetStartup %d, WSAStartup %d, WSAGetLastError %d", xnet, wsa,
               wsa ? NetDll_WSAGetLastError() : 0);
     lan_host_log(text);
+    // the online service, when halo3_x360.ini names one (x360_live_profile.cpp)
+    if (wsa == 0)
+        x360_live_autostart();
     return wsa == 0 ? 0 : -1;
 }
 
@@ -194,7 +198,15 @@ extern "C" unsigned long long lan_host_microseconds(void)
     return seconds * 1000000ull + rest * 1000000ull / (unsigned long long)frequency.QuadPart;
 }
 
-extern "C" const char *lan_host_getenv(const char *name) { return x360_config(name); }
+// The settings in halo3_x360.ini. HALO3_DATA, where live.c keeps the online account file (live_account.json), is the
+// game's own folder unless the file names another.
+extern "C" const char *lan_host_getenv(const char *name)
+{
+    const char *value = x360_config(name);
+    if ((value == 0 || value[0] == 0) && strcmp(name, "HALO3_DATA") == 0)
+        return "game:";   // live.c adds "/live_account.json"; x360_live_host.cpp turns '/' into '\'
+    return value;
+}
 
 extern "C" void lan_host_log(const char *text)
 {
@@ -359,19 +371,8 @@ extern "C" unsigned int port_storage_data_set_aside(const char *name) { (void)na
 // One process runs on a console: nothing to lock against.
 extern "C" unsigned int port_storage_data_lock(const char *name) { (void)name; return ERROR_SUCCESS; }
 
-// ---- upstream's online service (live.c) is not part of this build -----------------------------------------------
-// The transport asks whether the service is on and hands it TCP sockets and QoS listens. It is off: System Link only.
+// ---- upstream's online service ------------------------------------------------------------------------------
+// live.c is compiled (its host: x360_live_host.cpp). The QoS service release lives in the PC's xlive_offline.cpp,
+// which is not: no QoS listens are handed to it here.
 
-extern "C" int port_live_enabled(void) { return 0; }
-extern "C" int port_live_is_tcp_handle(unsigned int handle) { (void)handle; return 0; }
-extern "C" int port_live_tcp_socket(unsigned int *handle_out) { *handle_out = 0; return WSAEPROTONOSUPPORT; }
-extern "C" int port_live_tcp_close(unsigned int handle) { (void)handle; return WSAENOTSOCK; }
-extern "C" int port_live_tcp_shutdown(unsigned int handle, int how) { (void)handle; (void)how; return WSAENOTSOCK; }
-extern "C" int port_live_tcp_connect(unsigned int handle, unsigned int address, unsigned short port) { (void)handle; (void)address; (void)port; return WSAENOTSOCK; }
-extern "C" int port_live_tcp_set_nonblocking(unsigned int handle, int nonblocking) { (void)handle; (void)nonblocking; return WSAENOTSOCK; }
-extern "C" int port_live_tcp_pending(unsigned int handle, unsigned int *bytes_out) { (void)handle; *bytes_out = 0; return WSAENOTSOCK; }
-extern "C" int port_live_tcp_send(unsigned int handle, const void *data, int size, int *sent_out) { (void)handle; (void)data; (void)size; *sent_out = 0; return WSAENOTSOCK; }
-extern "C" int port_live_tcp_recv(unsigned int handle, void *buffer, int size, int *received_out) { (void)handle; (void)buffer; (void)size; *received_out = 0; return WSAENOTSOCK; }
-extern "C" int port_live_tcp_poll(unsigned int handle, int *readable, int *writable, int *error) { (void)handle; *readable = 0; *writable = 0; *error = WSAENOTSOCK; return WSAENOTSOCK; }
-extern "C" void port_live_qos_listen_changed(const unsigned char xnkid[8], int enabled) { (void)xnkid; (void)enabled; }
 extern "C" int port_live_qos_service_release(void *qos) { (void)qos; return 0; }

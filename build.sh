@@ -82,5 +82,8 @@ for obj in "$BUILD"/xobj/*.obj; do
 done
 echo "extra sources: $(ls "$BUILD"/xobj/*.obj 2>/dev/null | wc -l) up to date"
 
+# ---- BearSSL, the console's TLS (third_party/bearssl -> build/bearssl/bearssl.lib) ----
+bash "$ROOT/tools/build_bearssl.sh"
+
 [ "$1" = compile ] && exit 0
 bash "$ROOT/link.sh"

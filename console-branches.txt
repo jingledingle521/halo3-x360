@@ -91,3 +91,29 @@ include/items/projectile_definitions.h|struct { unsigned short targeting_flags_u
 include/phys/phys_schema.h|#define PHYS_SCHEMA_TAG_OFFSET 3
 include/items/projectile_definitions.h|*
 include/phys/phys_shift_solver_results_schema.h|*
+
+# upstream v0.9/v0.10 (aa9831d, 2026-12-07): portable branches written for the PC's renderer. Host VRAM images
+# instead of the EDRAM's tile packing (the surface table, surface creation, dynamic targets), textures of any size
+# (the cache, the texture camera up to 4096, HD map banners), and the widescreen UI canvas scissor. The console keeps
+# retail's. The PC surface table hung rasterizer start-up in Xenia (system 44, c_rasterizer::initialize).
+tu/graphicslibxbox/rasterizer_main.cpp|c_dynamic_render_targets::dispose_global_temporary_buffers();
+tu/graphicslibxbox/rasterizer_main.cpp|// PC: logical render targets map to independent host VRAM images without 10 MB EDRAM tile packing or tail-packed RAM pools.
+tu/graphicslibxbox/rasterizer_render_targets.cpp|long result = 0;
+tu/graphicslibxbox/rasterizer_textures_cache.cpp|if (c_d3d_resource_allocator::create_texture(
+tu/graphicslibxbox/render_player_view.cpp|const short width = (short)(globals->width > 0 ? globals->width : 384);
+tu/graphicslibxbox/render_player_view.cpp|if (target_index != -1) {
+tu/graphicslibxbox/render_player_view.cpp|long target_index = render_player_view_get_frame_texture_target(
+tu/blamlibxbox/hs_function.cpp|g_render_texture_camera_globals->width = hs_function_pin_long(width, 1, 4096);
+tu/interfacelibxbox/gui_custom_bitmap_storage_xenon.cpp|s_gui_custom_bitmap_storage_xenon_image_info probe_info;
+tu/interfacelibxbox/gui_custom_bitmap_storage_xenon.cpp|XGSetTextureHeader((short)storage->m_width, (short)storage->m_height, 1, 4, hardware_format, 1, 0, -1, 0,
+tu/interfacelibxbox/c_gui_bitmap_widget.cpp|const port_cui_canvas canvas(*window_bounds);
+tu/interfacelibxbox/c_gui_bitmap_widget.cpp|// Blur generation above uses the full render target. Only its
+tu/interfacelibxbox/user_interface_text.cpp|port_cui_widget_scissor scissor(*viewport, port_cui_canvas(*viewport));
+tu/graphicslibxbox/rasterizer_render_targets.cpp|// (retail's c_render_surface_group::create; on PC rasterizer_render_targets_surface_description takes the tiling sizes)
+# upstream v0.9.1: the Start menu's Settings pane lists the PC settings categories and a Reset PC Defaults row. The console
+# has none of those settings (src/x360_pc_only.cpp), so the pane stays retail's.
+include/interface/gui_screens/start_menu/panes/settings/start_menu_settings.h|virtual void initialize_datasource();
+include/interface/gui_screens/start_menu/panes/settings/start_menu_settings.h|bool m_pc_defaults_restored;
+tu/interfacelibxbox/start_menu_settings.cpp|#include "port_start_menu_settings.h"
+tu/interfacelibxbox/start_menu_settings.cpp|c_gui_list_widget *list = get_child_list_widget(_start_menu_string_start_menu_items);
+tu/interfacelibxbox/start_menu_settings.cpp|long choice;

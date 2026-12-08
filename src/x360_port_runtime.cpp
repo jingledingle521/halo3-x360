@@ -30,9 +30,6 @@ extern "C" unsigned long port_d3d_frame_interpolation(void) { return 0; }       
 extern "C" unsigned long port_d3d_frames_between_ticks(void) { return 0; }
 extern "C" unsigned int port_vk_config_revision(void) { return 0; }
 extern "C" unsigned int port_vk_render_resolution_scale(void) { return 1; }
-extern "C" void *port_get_slopbox_live_logo_texture(void) { return 0; }
-extern "C" void guide_ingame_ui_render(void) {}   // the console's own Guide
-extern "C" void guide_menu_update(void) {}
 extern "C" void invite_lobby_update(void) {}
 extern "C" int port_profile_user_is_guest(unsigned int) { return 0; }
 
@@ -63,9 +60,6 @@ void s_camera_effect_interpolation::sample(long time, float, real_matrix4x3 *eff
 struct s_port_ui_hd_glyph;
 union real_rectangle2d;
 struct D3DTexture;
-bool port_ui_hd_text_enabled() { return false; }
-bool port_ui_hd_text_prepare_atlas() { return false; }
-void port_ui_hd_text_reserve_atlases() {}
 
 // ---- keyboard and mouse: none -------------------------------------------------------------------------------------
 

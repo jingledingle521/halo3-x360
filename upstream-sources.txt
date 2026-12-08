@@ -27,7 +27,14 @@ port/sdk/xhv/xhv_voice.c|/TP /O1 /FIx360_clang_compat.h /FIport/sdk/runtime/port
 port/sdk/xhv/xhv_codec.c|/TP /O1 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
 # System Link over UDP: the XNet and Winsock functions the game calls, and the transport core.
 port/sdk/online/lan.c|/TP /O1 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/online/live.c|/TP /O1 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
 port/sdk/online/xnet.c|/TP /O1 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
 port/sdk/online/winsock_offline.cpp|/TP /O1 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
-# upstream 3363fe1: game code calls these (s_camera_effect_interpolation::sample, render_interpolation_apply, port_sim_scenario_tick)
-port/probe/extra/sim_noop.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+# upstream 3363fe1: game code calls these (s_camera_effect_interpolation::sample, render_interpolation_apply); port_sim_scenario_tick and h3_ipc_active moved to test_hooks_noop.cpp in v0.10.0
+port/probe/extra/test_hooks_noop.cpp|/TP /O2 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/xam/guide.c|/TP /O1 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/xam/guide_ingame.c|/TP /O1 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/probe/extra/guide_ingame_ui.cpp|/TP /O1 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/probe/extra/guide_menu.cpp|/TP /O1 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/online/invite.c|/TP /O1 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h
+port/sdk/input/kbm_bindings.c|/TP /O1 /FIx360_clang_compat.h /FIport/sdk/runtime/port_abi.h

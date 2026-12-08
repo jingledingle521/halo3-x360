@@ -62,6 +62,18 @@ stream order into little-endian host order, which is wrong on the console. Each 
   drive `tools/gen.py`, so new tags and specs upstream improve the 360 link with no change here.
 - The XAudio 1 and XHV declarations are copied from upstream at build time, not stored here.
 
+## New PC guards (lesson from v0.10.1, 2026-12-07)
+
+The portable configuration switches every `#if !defined(_XBOX) || defined(__clang__)` to the PC side unless
+`console-branches.txt` keeps it. A clean build does not mean those new PC branches are safe on the console. v0.10 added
+a PC render-surface table (host VRAM instead of the EDRAM's tile packing). It compiled and linked, then hung rasterizer
+start-up (system 44). After moving upstream, list the guards it added in units this build compiles, and keep the console
+side for any that assume the PC's renderer, memory or input. The same commit's surface-creation guard called a helper
+behind the inverse guard (`defined(_XBOX) && !defined(__clang__)`), which needs its own entry. Also check
+`build/link/gen/manifest.tsv` for new `stub` and `zero-unknown` names: a stub stops the title the first time it runs.
+v0.10 also changed how `rasterizer_main.cpp` spells its `.set` aliases, and `tools/gen.py` missed them, so the D3D device
+pointer linked as zeros.
+
 ## If a change belongs upstream
 
 A fix to the game source that is right for both targets (not a 360-only workaround) is better sent to the original

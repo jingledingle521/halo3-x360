@@ -26,8 +26,9 @@ SDK_LIBS="$(grep -v '^#' "$ROOT/libs.txt" | tr '\n' ' ')"
 : > link/all-libs.txt
 for l in libcmt.lib libcpmt.lib oldnames.lib; do echo "$TP/lib/xbox/$l" >> link/all-libs.txt; done
 for l in $SDK_LIBS; do echo "$XDK/lib/xbox/$l" >> link/all-libs.txt; done
-LIBS="libcmt.lib libcpmt.lib oldnames.lib $SDK_LIBS"
-COMMON=(/NOLOGO /MACHINE:PPCBE /SUBSYSTEM:XBOX /STACK:0xA0000 /OPT:REF /OPT:ICF /XEX:NO "/LIBPATH:$TP/lib/xbox" "/LIBPATH:$XDK/lib/xbox")
+echo "$BUILD/bearssl/bearssl.lib" >> link/all-libs.txt
+LIBS="libcmt.lib libcpmt.lib oldnames.lib $SDK_LIBS bearssl.lib"   # BearSSL: tools/build_bearssl.sh (the path has blanks: /LIBPATH below)
+COMMON=(/NOLOGO /MACHINE:PPCBE /SUBSYSTEM:XBOX /STACK:0xA0000 /OPT:REF /OPT:ICF /XEX:NO "/LIBPATH:$TP/lib/xbox" "/LIBPATH:$XDK/lib/xbox" "/LIBPATH:$BUILD/bearssl")
 
 "$TP/bin/win32/cl.exe" /nologo /c /O1 /TC /D_XBOX /DNDEBUG /I "$TP/include/xbox" /I "$XDK/include/xbox" \
   "/Fo$L/x360_runtime.obj" "$ROOT/tools/x360_runtime.c" > link/runtime.log 2>&1 || { cat link/runtime.log; exit 1; }

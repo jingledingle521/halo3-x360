@@ -217,6 +217,8 @@ for unit_path in glob.glob(os.path.join(REPO, "tu", "**", "*.cpp"), recursive=Tr
     for i, m in enumerate(starts):
         end = starts[i + 1].start() if i + 1 < len(starts) else len(text)
         chunk = text[m.end():end].split(".globl", 1)[0]
+        # upstream v0.10 splices a platform prefix macro into the quoted name: "\"" PREFIX "?name\"" -> "\"?name\""
+        chunk = re.sub(r'"\\""\s*\w+\s*"', '"\\"', chunk)
         targets = re.findall(r'\\"([^"\\]+)\\"', chunk)
         targets = [t for t in targets if "@@0PE" not in t and "@@2PE" not in t] or targets   # the 32-bit spelling
         if targets:

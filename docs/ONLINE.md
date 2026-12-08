@@ -63,3 +63,88 @@ drops plain HTTP.
 - **Byte order** in `live.c` and the session structures (`XNADDR`, `XNKID`, search results) written for
   little-endian PCs.
 - **The server operator**: the console would use their service over plain HTTP; worth telling them.
+
+## The port menu (Back), 2026-11-30
+
+The PC build's in-game Guide (`port/sdk/xam/guide.c`, drawn by `port/probe/extra/guide_ingame_ui.cpp`) holds the
+port's own pages: SlopBox Live sign-in, friends, messages and game invites, and lobby codes. On the console the Guide button is the system's, so the same menu opens on **Back** while the game is in its
+menus (main menu, lobbies; in a game Back stays the scoreboard). A hint, "(Back) Port Menu", sits under the main
+menu's "(Start) Settings" (in the lobbies, under their legend row).
+
+- Compiled as they are: `guide.c`, `guide_ingame.c`, `guide_ingame_ui.cpp`, `guide_menu.cpp`, `invite.c`,
+  `kbm_bindings.c` (unit-edits.json: C99 initializers, a lambda and range-for loops rewritten for the XDK compiler).
+- Pages the system Guide has are taken out (Profiles, Achievements, Recent Players, Sign Out, Close Game). Upstream
+  v0.9.1 moved the PC settings out of the Guide into the game's Start menu, which the console keeps as retail's
+  (console-branches.txt), so System Link, 4-player co-op and the keyboard and mouse are set in `halo3_x360.ini` only
+  (HALO3_LAN, HALO3_COOP_4P, HALO3_BIND_*) until the port menu gets a console settings page.
+- `src/x360_port_menu.cpp`: the Back hook (`input_xinput_update_gamepad` calls `x360_port_menu_input` after every
+  `XInputGetState`; the menu takes the controllers while it shows), the console's profiles, no clipboard or window.
+- `src/x360_port_config.cpp`: the settings, read from and written back to `game:\halo3_x360.ini` under their HALO3_*
+  names (bindings as `HALO3_BIND_<action>`). Xenia mounts `game:` read-only, so saving fails there (error 5, logged);
+  the console's HDD folder should take it (not yet tried).
+- Not yet: the keyboard and mouse themselves (the settings are kept, nothing reads a USB keyboard or mouse yet),
+  joining from a lobby code or invite (needs our own `XInviteGetAcceptedInfo`), copying a lobby code (no clipboard: it
+  shows on its page).
+
+## Signing in on the console, 2026-11-30
+
+- `halo3_x360.ini` names the server (`HALO3_LIVE_SERVER=http://slopboxlive.com`): the port menu then offers "Sign in
+  to SlopBox Live", and the first sign-in with a gamertag registers it (`POST /xlive/v1/accounts`; the token is kept
+  in `game:\live_account.json`).
+- A profile signed in to SlopBox Live reads as signed in to Live with every privilege (`src/x360_live_identity.cpp`:
+  our `XUserGetSigninState` / `XUserCheckPrivilege` over XAM's own), so the game's online menus open. Sessions
+  (step 3) are still the console's own Live library, so an online game does not start yet.
+- On the owner's network the console's DNS answered `slopboxlive.com` with a LAN address (the PC's), and account
+  creation got 404s. `HALO3_LIVE_ADDRESS=<IPv4>` skips the lookup for the server's name (the Host header stays the
+  name).
+- The service answers its account calls (`POST /xlive/v1/accounts`) with 404 over plain http, so the console now speaks
+  TLS: BearSSL 0.6 (`third_party/bearssl`, MIT; `tools/build_bearssl.sh` builds `build/bearssl/bearssl.lib`) behind
+  `live_host_tls_*` in `src/x360_tls.cpp`. The server's chain is checked against `src/x360_tls_roots.h` (12 common
+  public roots, exported from a Windows root store) on the console's own clock; the seed is `XeCryptRandom`. The ini
+  is `HALO3_LIVE_SERVER=https://slopboxlive.com`.
+- Console plugins that redirect name lookups (an Xbox Live "hider" such as BladeLivePatch) break sign-in: see
+  [COMPATIBILITY.md](COMPATIBILITY.md). The game itself never contacts Microsoft's Xbox Live (`XNetServerToInAddr` and
+  `XNetQosServiceLookup` refuse; Microsoft's names are not looked up).
+
+## The matchmaking lobby, 2026-12-07 (Xenia)
+
+Sign-in works end to end in Xenia: the console's TLS, account creation (`201`), relay ticket, title server list and the
+invite poll (Xenia's own `halo3_x360.ini` needs `HALO3_LIVE_ADDRESS`, since Xenia's `XNetDnsLookup` answers 0.0.0.0, and
+`HALO3_DATA=cache:`, since its `game:` is read-only). For the lobby to count the profile as a Live member, two more
+answers come from SlopBox Live:
+
+- `XUserGetSigninInfo` (`src/x360_live_identity.cpp`): the LIVE_ENABLED flag, the signed-in-to-Live state, the
+  account's XUID as the online one, and its gamertag. The game's `overlapped_get_signin_info` called
+  `XamUserGetSigninInfo` directly; a unit edit routes it through ours.
+- The Live connection notice: the game sets its "connected" flag only on the system's `XN_LIVE_CONNECTIONCHANGED`,
+  which an offline profile never gets. A unit edit in `user_interface_messages.cpp` also asks
+  `x360_live_connection_event` on each pass over the notifications, which says "connected" while a user is on SlopBox
+  Live (again every 64 passes, since a transport restart clears the flag).
+
+The lobby then reads "Network: SlopBox Live" and shows the account's gamertag.
+
+### Playlists and stats (later the same day)
+
+The lobby now loads its playlists and reads "Ready" (playlist Lone Wolves, the population and gamers online from the
+server). Five pieces, all in Xenia only:
+
+- **Title servers.** The game's LSP search (`online_lsp_xenon.cpp`) calls `x360_title_server_create_enumerator` and
+  `x360_title_server_enumerate` (unit edit; `src/x360_live_identity.cpp`) in place of `XTitleServerCreateEnumerator`
+  and `XEnumerate`: on SlopBox Live, the list live.c fetched at sign-in, as the PC fills it; otherwise the system's calls.
+- **Their addresses.** `XNetServerToInAddr` gives live.c's secure address (`port_live_server_to_inaddr`) to a user on
+  SlopBox Live, and still refuses otherwise. The game's TCP to that address already went through upstream's
+  `winsock_offline.cpp` (compiled for the console), which opens a plain connection to the real server (port 80).
+- **Receives in Xenia.** Xenia answers a non-blocking receive with nothing yet as a failure with error 0 or 997
+  (`ERROR_IO_PENDING`) instead of `WSAEWOULDBLOCK`. `live_host_tcp_recv` now checks for waiting data in that case:
+  none is "would block", some is read again. Without it `dynamic_hopper_statistics.bin` failed on its first try.
+- **Player stats.** The lobby waits for each player's leaderboard views. `online_statistics_xenon.cpp` calls
+  `x360_user_read_stats` (unit edit; `src/x360_live_stats.cpp`), which reads them from SlopBox Live
+  (`POST /xlive/v1/titles/4D5307E6/stats/read`) as the PC's `XUserReadStats` does, on live.c's worker. Without it the
+  lobby stopped at error 3, `player_stats_unavailable`.
+- **Diagnostics** (only with `HALO3_LIVE_LOG=1`): each title-server request and status line, with every send, receive,
+  close and error on that socket (`x360: live: title server <socket> ...`), and the lobby's start status and
+  `e_session_game_start_error` when they change (`x360: live: lobby start status 7, error 3`).
+
+Next: Start Matchmaking counts down to 0 and stays there. The search's `XSessionCreate` goes to the system's Live
+library. The sessions (`XSessionCreate`, search, join, arbitration) from SlopBox Live are the rest of step 3, as the
+PC's `xlive_offline.cpp` does them with live.c.
