@@ -1529,5 +1529,26 @@
         "replace": "    unsigned long result = x360_user_read_stats(0, m_user_count, m_user_xuids, m_query_count, m_queries,   // x360: SlopBox Live\n"
       }
     ]
+  },
+  {
+    "unit": "tu/blamlibxbox/sound_xaudio_xenon.cpp",
+    "why": "Console memory (docs/MEMORY.md): the four Waves DLLs (about 2 MB of PowerPC images) are not loaded; the port's host stand-ins (port/sdk/audio/waves_bypass.c: Q10 and L360 from the retail presets, the retail versions) answer the loads and the ordinal imports (src/x360_waves.cpp). HALO3_WAVES_DLL=1 loads the real DLLs.",
+    "edits": [
+      {
+        "find": "// @address 0x2f7d08 sound_xaudio_xenon_load_waves_library\nextern \"C\" void *sound_xaudio_xenon_load_waves_library(long library_index)\n{\n    HMODULE module = LoadLibraryA(k_waves_library_names[library_index]);\n",
+        "count": 1,
+        "replace": "extern \"C\" void *x360_waves_load_library(const char *name);\nextern \"C\" void *x360_waves_get_procedure(void *module, const char *name);\n// @address 0x2f7d08 sound_xaudio_xenon_load_waves_library\nextern \"C\" void *sound_xaudio_xenon_load_waves_library(long library_index)\n{\n    HMODULE module = (HMODULE)x360_waves_load_library(k_waves_library_names[library_index]);\n"
+      },
+      {
+        "find": "(t_waves_library_get_version)GetProcAddress(module, (LPCSTR)1);",
+        "count": 1,
+        "replace": "(t_waves_library_get_version)x360_waves_get_procedure(module, (LPCSTR)1);"
+      },
+      {
+        "find": "*imports[index] = (void *)GetProcAddress(library, (LPCSTR)(uintptr_t)(index + 1));",
+        "count": 1,
+        "replace": "*imports[index] = x360_waves_get_procedure(library, (LPCSTR)(uintptr_t)(index + 1));"
+      }
+    ]
   }
 ]

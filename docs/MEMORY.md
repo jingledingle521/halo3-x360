@@ -65,6 +65,33 @@ A side finding: upstream's comments say the game's master limiter is a Waves L36
 created no Waves state: the build may be running without that limiter (clipping on loud scenes). To look at once sound
 plays.
 
+## SlopBox Live, and the Waves DLLs (2026-12-07)
+
+The "Next" above landed on 2026-11-29 (71e3d75: decoders and stream state on first play, routes sized to their maps):
+on 2026-11-30 the console ran with sound on and 0.7 MB to spare (`console_tls5.log`: the audio host 1,352 KB, the
+sound start-up 4,652 KB, of which the engine's heap is 1,756 KB).
+
+The Live work since took about 2.4 MB, so sound stopped fitting again (crash in `c_decal_system::initialize`, a null
+vertex buffer, with sound on; `console_live.log` with sound off ends start-up at 4,388 KB free). Against
+`console_tls5.log`: 776 KB more in the image before the game starts, 580 KB more at `network_initialize` (system 9:
+Live's threads start here, three with 128 KB stacks: worker, heartbeat, sign-in), 508 KB more at the render targets
+(1018), 256 KB at `c_rasterizer::initialize` (44), and about 330 KB in small steps.
+
+Most of the sound start-up outside the engine's heap was the four Waves DLLs: `sound_xaudio_xenon_initialize`
+loaded WavesLibDLL, WaveShell-Xbox, waves\L360 and waves\Q10 for real (about 2 MB of PowerPC images on disk). The
+console now uses upstream's host stand-ins instead (`port/sdk/audio/waves_bypass.c`: the Q10 equalizer and the L360
+limiter from the retail presets; `src/x360_waves.cpp`), as the PC build does; `HALO3_WAVES_DLL=1` loads the DLLs.
+Xenia does not count DLL images in the free-memory figure, so the saving shows only on the console. Measured on the
+console (`console_sound.log`, sound on, signed in to SlopBox Live): the sound start-up (1020) takes 1,680 KB instead
+of 4,652 KB (2,972 KB saved), the audio host 1,096 KB, and start-up ends with 2,324 KB free; the owner heard sound.
+In Xenia the game reaches the main menu with sound on, no Waves DLL is loaded, and the stand-in creates its filter
+states.
+
+Still to look at: Live's thread stacks (TLS state is on the heap, so 128 KB each is probably more than needed;
+measure the high-water mark first), the 508 KB at the render targets, and the port Guide's statics (about 0.4 MB,
+`port/sdk/xam/guide.c`, `guide_ingame_ui`). Not ours: the console's plug-ins (Nova 660 KB, JRPC2 176 KB) are loaded
+into the same memory.
+
 ## The long-term option
 
 Decode XMA on the console's hardware through XAudio2 (in this XDK), like retail decoded through XAudio 1, instead of

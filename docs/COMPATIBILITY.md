@@ -36,6 +36,25 @@ livestrong = true
 Keep a copy of `launch.ini` first, and do a full power cycle: plugins load only at boot (returning to Aurora is not
 enough). A plugin with an exceptions list could instead keep running with `slopboxlive.com` excepted.
 
+## Sunrise2 (Halo 3 revival plugin)
+
+**Breaks:** signing in to SlopBox Live. Confirmed 2026-12-07.
+
+Sunrise2 (`Hdd:\Sunrise2.xex`, a `plugin` line in DashLaunch's `launch.ini`) takes over Halo 3's online traffic for its
+own revival service. This build has Halo 3's title ID, so Sunrise2 catches its connections too, even though it logs
+"Unrecognized Halo 3 xex" for it. The name lookup is right, but the connection to `slopboxlive.com:443` is answered by
+something else in plain HTTP:
+
+- `x360: live: slopboxlive.com resolves to 132.145.211.66 (status 0)`, then
+- `TLS: slopboxlive.com answered with something other than TLS: 48 54 54 50 2f "HTTP/"` and
+- `x360: live: sign-in failed (status 8: Could not reach the SlopBox Live server.)`; the game then shows the profile
+  as not a Live account.
+
+**Fix:** leave its plugin line empty (`plugin2 =`), keeping a copy of `launch.ini` first, and do a full power cycle.
+With Sunrise2 off the console signed in at once (`sign-in ok (status 1: Connected to SlopBox Live as ...)`), and the
+playlists, stats and matchmaking lobby came up. Retail Halo 3's revival online needs Sunrise2, so it is off while it
+is off: put the line back (and power cycle) to play retail Halo 3 online.
+
 ## This build and Microsoft's Xbox Live
 
 Halo 3 here plays online on SlopBox Live only, and never contacts Microsoft's Xbox Live, whatever the console's
